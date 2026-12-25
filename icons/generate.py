@@ -1,4 +1,4 @@
-"""Generates the named icons, web/src/icons.ts and dart/lib/src/icons.dart, from names.txt.
+"""Generates the named icons, web/src/icons.ts and packages/renderer-dart/lib/src/icons.dart, from names.txt.
 
 The web renderer's paths come from Material Icons' filled SVGs (Apache-2.0):
 
@@ -38,5 +38,5 @@ dart += ['library;', '', "import 'package:flutter/material.dart';", '',
          'const Map<String, IconData> manifestIcons = {']
 dart += [f"  '{name}': Icons.{name}," for name in names]
 dart.append('};\n')
-(repo / 'dart/lib/src/icons.dart').write_text('\n'.join(dart))
+(repo / 'packages/renderer-dart/lib/src/icons.dart').write_text('\n'.join(dart))
 print(len(names), 'icons')

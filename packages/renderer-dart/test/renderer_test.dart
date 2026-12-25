@@ -408,7 +408,7 @@ void main() {
   });
 
   test('named icons are exactly icons/names.txt', () {
-    final names = File('../icons/names.txt')
+    final names = File('../../icons/names.txt')
         .readAsLinesSync()
         .where((line) => !line.startsWith('#'))
         .expand((line) => line.split(' '))

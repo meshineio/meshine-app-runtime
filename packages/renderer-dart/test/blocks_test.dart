@@ -37,9 +37,9 @@ List<dynamic> children(Map<String, dynamic> app) => app['screens']['home']['layo
 void main() {
   test('the predefined blocks are the repository\'s', () {
     for (final entry in predefinedBlocks.entries) {
-      expect(entry.value, File('../blocks/${entry.key}.yaml').readAsStringSync(), reason: entry.key);
+      expect(entry.value, File('../../blocks/${entry.key}.yaml').readAsStringSync(), reason: entry.key);
     }
-    expect(Directory('../blocks').listSync().length, predefinedBlocks.length);
+    expect(Directory('../../blocks').listSync().length, predefinedBlocks.length);
   });
 
   test('expands included blocks from their fields', () {
