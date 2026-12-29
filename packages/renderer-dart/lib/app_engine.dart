@@ -4,4 +4,10 @@ library;
 
 export 'src/icons.dart';
 export 'src/renderer.dart';
-export 'src/runtime.dart';
+export 'src/runtime/controller.dart';
+export 'src/runtime/evaluate.dart';
+export 'src/runtime/expand.dart';
+export 'src/runtime/layout.dart';
+export 'src/runtime/manifest.dart';
+export 'src/runtime/media.dart';
+export 'src/runtime/types.dart';
