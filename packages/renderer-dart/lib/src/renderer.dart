@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'icons.dart';
-import 'runtime.dart';
+import 'runtime/index.dart';
 
 /// Renders a manifest app's [screen]: its layout, and a block for each visible child.
 ///
