@@ -44,12 +44,41 @@ display the same state.
     click: count += 1
 ```
 
-Local state supports signed integers and Booleans. Expressions can read
+Local state supports signed integers, Booleans, strings, lists and objects. Expressions can read
 a name, use a literal or compare two integers with `>=`. Use braces inside
 text and write expressions directly under `bind`. Progress requires an
 integer. A button's optional `disabled` binding requires a Boolean and
-defaults to false. Loading fails for unknown names or mismatched types.
+defaults to false. The runtime checks bindings when their widgets become visible.
 
 Each successful click applies checked integer addition and renders the
 whole screen. The runtime checks the disabled binding again before
 dispatch so a delayed click cannot increment the counter past its limit.
+
+### Conditional widgets and lists
+
+The [shopping list](../runtime/examples/list.yaml) renders a button for
+each available item. Each click adds that item's current price to the total.
+
+```yaml
+- type: button
+  for: item in items
+  key: item.id
+  if: item.available
+  id: add
+  text: "Add {{ item.name }}"
+  on:
+    click: total += item.price
+```
+
+Use a stable, nonempty string or integer from the row as its key. For
+a list of integers, use `for: price in prices` and `key: price`. Keys are
+compared as text and must be unique among siblings, including hidden rows.
+Nested loops can read outer row fields. Each `if` requires a Boolean.
+
+Call `Runtime::update("items", Value::List(rows))` to replace the list.
+The runtime returns a new tree with a `Node::Keyed` wrapper for each visible
+row. A root widget with either directive renders inside a column.
+Pass the rendered button ID unchanged to `dispatch`. The runtime reserves
+IDs starting with `@` for keyed rows. Reordering preserves IDs, and hidden
+or removed buttons reject clicks. A failed update preserves the previous
+state and click handlers.
