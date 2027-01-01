@@ -19,6 +19,7 @@ test('audio edits survive mute updates and recover from conflicts and rejection'
     slider.dispatchEvent(new Event('input'))
   }
   try {
+    await vi.runAllTimersAsync()
     edit(55)
     edit(80)
     screen.querySelector('button').click()
@@ -33,12 +34,12 @@ test('audio edits survive mute updates and recover from conflicts and rejection'
     edit(10, '#external')
     await vi.runAllTimersAsync()
     expect(screen.textContent).toContain('Volume: 10%')
-    expect(screen.textContent).toContain('Volume changed on the desktop')
+    expect(screen.textContent).toContain('Value changed elsewhere')
 
     document.querySelector('#reject').checked = true
     edit(40)
     await vi.runAllTimersAsync()
-    expect(screen.textContent).toContain('The desktop rejected this change')
+    expect(screen.textContent).toContain('The provider rejected this change')
     edit(90)
     await vi.runAllTimersAsync()
     expect(output.value).toBe('90% · muted')

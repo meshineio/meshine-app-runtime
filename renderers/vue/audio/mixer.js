@@ -1,6 +1,6 @@
 import { createApp, h, shallowRef } from 'vue'
 import { parse } from 'yaml'
-import { sendRuntime } from '../../../bindings/js/index.js'
+import { completeProperty, sendRuntime } from '../../../bindings/js/index.js'
 import { RuntimeTree } from '../src/vue/RuntimeTree'
 import yaml from './main.yaml?raw'
 import description from './service.yaml?raw'
@@ -13,6 +13,24 @@ export function mountMixer(session) {
   const snapshot = { volume: 35, muted: false }
   let revision = 1
 
+  let disposed = false
+  const routes = new Map([['audio.volume', async edit => {
+    if (edit) {
+      await new Promise(resolve => setTimeout(resolve, 600))
+      if (disposed) return null
+      if (reject.checked) {
+        reject.checked = false
+        return { rejected: true }
+      }
+      if (edit.base_revision !== revision) {
+        return { epoch: 'demo', revision, value: snapshot.volume, conflict: true }
+      }
+      snapshot.volume = edit.value
+      revision++
+    }
+    return { epoch: 'demo', revision, value: snapshot.volume }
+  }]])
+
   function send(command) {
     const response = sendRuntime(session, command)
     tree.value = response.tree
@@ -21,28 +39,17 @@ export function mountMixer(session) {
       snapshot.muted = !snapshot.muted
       send({ op: 'snapshot', alias: 'audio', values: snapshot })
     }
-    for (const write of response.writes) {
-      if (write.model !== 'audio.volume') throw new Error('Unexpected write')
-      setTimeout(() => {
-        let result
-        if (reject.checked) {
-          reject.checked = false
-          result = { Err: 'The desktop rejected this change.' }
-        } else if (write.base_revision !== revision) {
-          result = { Err: 'Volume changed on the desktop. Try again.' }
-        } else {
-          snapshot.volume = write.value
-          result = { Ok: [snapshot.volume, ++revision] }
-        }
-        send({ op: 'finish_write', id: write.id, result })
-      }, 600)
+    for (const request of response.properties ?? []) {
+      completeProperty(request, routes).then(command => {
+        if (!disposed) send(command)
+      })
     }
     external.value = snapshot.volume
     state.value = snapshot.volume + '%' + (snapshot.muted ? ' · muted' : '')
   }
 
   function observe() {
-    send({ op: 'observe', model: 'audio.volume', value: snapshot.volume, revision })
+    send({ op: 'poll_property', model: 'audio.volume' })
   }
 
   external.oninput = () => {
@@ -54,6 +61,10 @@ export function mountMixer(session) {
   send({ op: 'load', yaml, grants: { audio: { service: parse(description), snapshot } } })
   observe()
   const app = createApp({ render: () => h(RuntimeTree, { tree: tree.value, onCommand: send }) })
+  app.onUnmount(() => {
+    disposed = true
+    external.oninput = null
+  })
   app.mount('#screen')
   return app
 }
