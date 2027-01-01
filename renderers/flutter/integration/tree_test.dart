@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:app_engine/runtime_session.dart';
+import 'package:meshine_runtime/runtime_session.dart';
 import 'package:app_engine/runtime_tree.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,7 +10,7 @@ void main() {
   Future<void Function(Map<String, dynamic>)> mount(WidgetTester tester, String name) async {
     final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
     addTearDown(session.dispose);
-    final yaml = File('../../runtime/examples/$name.yaml').readAsStringSync();
+    final yaml = File('../../examples/runtime/$name.yaml').readAsStringSync();
     final tree = ValueNotifier(session.send({'op': 'load', 'yaml': yaml})['tree'] as Map<String, dynamic>);
     addTearDown(tree.dispose);
     void send(Map<String, dynamic> command) {

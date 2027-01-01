@@ -1,8 +1,8 @@
 use meshine_runtime::{Node, Runtime, Value, service::Grant};
 use std::collections::BTreeMap;
 
-const SCREEN: &str = include_str!("../examples/directory.yaml");
-const SERVICE: &str = include_str!("../examples/directory.service.yaml");
+const SCREEN: &str = include_str!("../../examples/runtime/directory.yaml");
+const SERVICE: &str = include_str!("../../examples/runtime/directory.service.yaml");
 const FIRST: &str = "{path: /, entries: [{name: Music, path: /Music}], next: 1, more: true}";
 const SECOND: &str = "{path: /, entries: [{name: Books, path: /Books}], next: 2, more: false}";
 const MUSIC: &str = "{path: /Music, entries: [], next: 0, more: false}";

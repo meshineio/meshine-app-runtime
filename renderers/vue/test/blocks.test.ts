@@ -36,8 +36,8 @@ const children = (app: Record<string, any>) => app.screens.home.layout.children
 
 describe('blocks', () => {
   test("the predefined blocks are the repository's", () => {
-    // Tests run in web/.
-    const directory = join(process.cwd(), '..', 'blocks')
+    // Tests run in renderers/vue/.
+    const directory = join(process.cwd(), '../..', 'blocks')
     for (const [name, yaml] of Object.entries(predefinedBlocks)) {
       expect(yaml, name).toBe(readFileSync(join(directory, `${name}.yaml`), 'utf8'))
     }

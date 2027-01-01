@@ -3,15 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Renders app engine manifest apps in Vue; see web/.",
-  "main": "web/src/index.ts",
+  "description": "Vue renderer for manifest apps and shared runtime bindings.",
+  "main": "renderers/vue/src/index.ts",
   "files": [
-    "web/src"
+    "renderers/vue/src",
+    "bindings/js/index.js",
+    "bindings/js/index.d.ts",
+    "runtime/Cargo.toml",
+    "runtime/Cargo.lock",
+    "runtime/src"
   ],
   "dependencies": {
     "yaml": "^2.8.1"
   },
   "peerDependencies": {
     "vue": "^3.5.0"
+  },
+  "exports": {
+    ".": "./renderers/vue/src/index.ts",
+    "./bindings/js": "./bindings/js/index.js"
   }
 }

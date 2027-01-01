@@ -1,5 +1,5 @@
 use meshine_runtime::{Node, Runtime};
-const YAML: &str = include_str!("../examples/counter.yaml");
+const YAML: &str = include_str!("../../examples/runtime/counter.yaml");
 
 fn tree(n: i64) -> Node {
     Node::Column(vec![

@@ -2,8 +2,8 @@ use meshine_runtime::{Node, Runtime, Status, Value, Write, service::Grant};
 use std::collections::BTreeMap;
 
 const MODEL: &str = "audio.volume";
-const SCREEN: &str = include_str!("../examples/volume.yaml");
-const SERVICE: &str = include_str!("../examples/audio.service.yaml");
+const SCREEN: &str = include_str!("../../examples/runtime/volume.yaml");
+const SERVICE: &str = include_str!("../../examples/runtime/audio.service.yaml");
 
 fn load(screen: &str, service: &str) -> Result<Runtime, String> {
     let grant = Grant {

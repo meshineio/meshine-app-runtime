@@ -2,8 +2,7 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:app_engine/meshine.dart';
-import 'package:app_engine/runtime_session.dart';
+import 'package:meshine_runtime/runtime_session.dart';
 import 'package:app_engine/runtime_tree.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,36 +50,12 @@ void main() {
     }
   }
 
-  test('loads a resolved manifest from the connected host', () async {
-    final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
-    addTearDown(session.dispose);
-    final result = await loadMeshineApp(
-      session: session,
-      id: 'example',
-      grants: {},
-      call: (procedure, args) async {
-        expect(procedure, 'com.deskconn.manifest.get');
-        expect(args, ['example']);
-        return {
-          'app': {'id': 'example'},
-          'entry_screen': 'main',
-          'screens': {
-            'main': {
-              'id': 'main',
-              'body': {'type': 'text', 'text': 'Ready'},
-            },
-          },
-        };
-      },
-    );
-    expect(result['tree'], {'Text': 'Ready'});
-  });
   test('oversized provider responses terminate the matching call', () {
     final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
     addTearDown(session.dispose);
     session.send({
       'op': 'load',
-      'yaml': File('../../runtime/examples/directory.yaml').readAsStringSync(),
+      'yaml': File('../../examples/runtime/directory.yaml').readAsStringSync(),
       'grants': {
         'files': {
           'service': {

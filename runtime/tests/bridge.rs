@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 #[test]
 fn counter_trace() {
     let mut session = Session::new();
-    let load = json!({"op":"load","yaml":include_str!("../examples/counter.yaml")});
+    let load = json!({"op":"load","yaml":include_str!("../../examples/runtime/counter.yaml")});
     let trace: Vec<(Value, Value)> =
         serde_json::from_str(include_str!("../fixtures/counter.json")).unwrap();
     session.send(&load.to_string());
@@ -25,7 +25,7 @@ fn send(session: &mut Session, command: Value) -> Value {
 #[test]
 fn unsupported_payloads_finish_the_request_and_allow_retry() {
     let mut session = Session::new();
-    let load = json!({"op":"load","yaml":include_str!("../examples/directory.yaml"),
+    let load = json!({"op":"load","yaml":include_str!("../../examples/runtime/directory.yaml"),
         "grants":{"files":{"service":{"id":"files/1","methods":{"list":{"args":["string","integer"],"result":"object"}}},"snapshot":{}}}});
     assert!(send(&mut session, load).get("tree").is_some());
     for next in [Value::Null, json!(1.5), json!(20.0)] {
@@ -46,7 +46,7 @@ fn unsupported_payloads_finish_the_request_and_allow_retry() {
 #[test]
 fn malformed_write_completion_requires_a_fresh_sample() {
     let mut session = Session::new();
-    let load = json!({"op":"load","yaml":include_str!("../examples/volume.yaml"),
+    let load = json!({"op":"load","yaml":include_str!("../../examples/runtime/volume.yaml"),
         "grants":{"audio":{"service":{"id":"audio/1","properties":{"volume":{"type":"integer","writable":true}}},"snapshot":{"volume":20}}}});
     send(&mut session, load);
     send(
@@ -67,7 +67,7 @@ fn malformed_write_completion_requires_a_fresh_sample() {
 #[test]
 fn invalid_samples_disable_edits() {
     let mut session = Session::new();
-    let load = json!({"op":"load","yaml":include_str!("../examples/volume.yaml"),
+    let load = json!({"op":"load","yaml":include_str!("../../examples/runtime/volume.yaml"),
         "grants":{"audio":{"service":{"id":"audio/1","properties":{"volume":{"type":"integer","writable":true}}},"snapshot":{"volume":20}}}});
     send(&mut session, load);
     send(

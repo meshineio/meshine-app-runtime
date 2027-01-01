@@ -8,12 +8,13 @@ environment:
   flutter: ">=3.38.0"
 
 dependencies:
-  ffi: ^2.1.4
   flutter:
     sdk: flutter
   yaml: ^3.1.0
 
 dev_dependencies:
+  meshine_runtime:
+    path: ../../bindings/dart
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

@@ -1,7 +1,7 @@
 use meshine_runtime::{Node, Runtime, Value, service::Grant};
 use std::collections::BTreeMap;
 
-const SCREEN: &str = include_str!("../examples/computed.yaml");
+const SCREEN: &str = include_str!("../../examples/runtime/computed.yaml");
 
 fn tree(count: i64, limit: i64) -> Node {
     let mut rows = vec![Node::Text(format!("{count} of {limit}"))];
@@ -77,12 +77,13 @@ fn computed_values_are_read_only_and_pure() {
 #[test]
 fn follows_optimistic_service_edits_and_rollback() {
     let grant = Grant {
-        service: serde_yaml_ng::from_str(include_str!("../examples/audio.service.yaml")).unwrap(),
+        service: serde_yaml_ng::from_str(include_str!("../../examples/runtime/audio.service.yaml"))
+            .unwrap(),
         snapshot: BTreeMap::from([("volume".into(), Value::Integer(20))]),
     };
     let yaml = format!(
         "computed: {{ loud: audio.volume >= 80 }}\n{}",
-        include_str!("../examples/volume.yaml")
+        include_str!("../../examples/runtime/volume.yaml")
             .replace("Volume: {{ audio.volume }}%", "{{ loud }}")
     );
     let mut app =

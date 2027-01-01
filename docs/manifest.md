@@ -35,7 +35,7 @@ body:
 
 Validate entry references, unique widget IDs, widget properties and service
 members before dispatch. Resolve paths only within the registered bundle.
-The first prototype reads a single [counter screen](../runtime/examples/counter.yaml).
+The first prototype reads a single [counter screen](../examples/runtime/counter.yaml).
 See [component syntax](reactivity.md#reusable-components). Migration from include blocks remains open.
 
 ## Meshine registration today
@@ -54,13 +54,12 @@ uses: { audio: io.meshine.audio/1 }
 
 The key exchange is an example registration value. A working provider
 must supply its own. Put `id: main` at the top of
-[the volume screen](../runtime/examples/volume.yaml) for `main.yaml`.
+[the volume screen](../examples/runtime/volume.yaml) for `main.yaml`.
 Meshine resolves the file list into a map keyed by screen ID before
 returning the enabled app. The registration envelope stays outside the
 screen language.
 
-Use `loadMeshineApp` in [JavaScript](../web/src/meshine.ts) or
-[Dart](../packages/renderer-dart/lib/meshine.dart) with an authenticated
+The web and mobile clients provide `loadMeshineApp`. Use it with an authenticated
 host connection, a new runtime session, the selected app ID and host
 grants. The adapters call `com.deskconn.manifest.get`. They pass the
 resolved JSON to `load_bundle`. Reserve `load` for trusted local YAML.
@@ -83,20 +82,21 @@ updates. These prototype limits do not replace host resource controls.
 ### Integration check
 
 On Linux, install the [bridge prerequisites](bridges.md), run `npm install`
-in `web/` and `flutter pub get` in `packages/renderer-dart/`. With the
+in `renderers/vue/`, `dart pub get` in `bindings/dart/` and `flutter pub get`
+in `renderers/flutter/`. With the
 Meshine Go checkout in `../meshine` or `MESHINE_DIR`, run
 `./integration/test-meshine.sh` from the repository root.
 
 The script uses a Go test overlay and temporary daemon storage. It
 registers, fetches and disables four apps. It replays the fetched
-manifests through the web adapter, simulates audio, file and sensor
+manifests through the JavaScript binding, simulates audio, file and sensor
 provider responses, then compares the native Dart and WebAssembly trees,
 errors and effects for every command. It leaves the running daemon alone.
 
 ### Read-only Resource Monitor pilot
 
-The [process count screen](../runtime/examples/processes.yaml) reads only
-aggregate data from a [read-only service](../runtime/examples/processes.service.yaml).
+The [process count screen](../examples/runtime/processes.yaml) reads only
+aggregate data from a [read-only service](../examples/runtime/processes.service.yaml).
 During the integration test, the isolated daemon serves real machine data
 through its encrypted process list API. The test requests the smallest
 page and retains only the total and availability flags. It disables Resource
@@ -111,11 +111,12 @@ network reconnection remain outside this pilot.
 
 ### Live Resource Monitor adapter
 
-The [system screen](../runtime/examples/system.yaml) uses the read-only
-[system service](../runtime/examples/system.service.yaml). This is a separate
+The [system screen](../examples/runtime/system.yaml) uses the read-only
+[system service](../examples/runtime/system.service.yaml). This is a separate
 grant from the count-only pilot because it discloses process names and PIDs.
-The host decides which app may see them. The [web adapter](../web/src/resourceMonitor.ts)
-and [Dart adapter](../packages/renderer-dart/lib/resource_monitor.dart)
+The host decides which app may see them. The adapters in
+`meshine-web/src/services/resourceMonitor.ts` and
+`meshine-mobile/lib/core/runtime/resource_monitor.dart`
 call Meshine's encrypted process list procedure, requesting up to 20 rows
 in descending resident memory order. Each publishes the machine-wide
 process count and a list of PID, name and whole MiB values. Neither exposes
@@ -139,7 +140,7 @@ const stop = subscribeResourceMonitor(
 )
 ```
 
-In Dart, import `package:app_engine/resource_monitor.dart`. Supply
+In Dart, import `package:deskconn_mobile_app/core/runtime/resource_monitor.dart`. Supply
 `{'system': resourceMonitorGrant()}` to `loadMeshineApp`. Pass the
 authorized encrypted reader and a callback that renders
 `session.send(command)['tree']` to `subscribeResourceMonitor`.
@@ -153,8 +154,10 @@ one to settle. Acquire the current authorized connection on each read.
 Call `stop()` before disposing the runtime, switching devices or revoking
 the grant. Drop the old screen and create a new session on a device switch.
 
-The integration script also runs both adapters against a live isolated
-daemon. A Go test host performs encrypted calls over a local Meshine
+To include both live adapters, run `./integration/test-meshine.sh --live`
+after installing dependencies in the pilot checkouts of `../meshine-web`
+and `../meshine-mobile`. Override those paths with `MESHINE_WEB_DIR` and
+`MESHINE_MOBILE_DIR` if needed. The daemon runs in isolation. A Go test host performs encrypted calls over a local Meshine
 session. Each client fetches the registered manifest, polls, observes
 permission loss, then reads again through a replacement connection. The
 test exchanges data through pipes without writing process details to disk.

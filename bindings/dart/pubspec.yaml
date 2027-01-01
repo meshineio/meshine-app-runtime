@@ -1,0 +1,13 @@
+name: meshine_runtime
+description: Dart FFI bindings for the shared Rust app runtime.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  ffi: ^2.1.4
+
+dev_dependencies:
+  test: ^1.25.0
