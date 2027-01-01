@@ -42,3 +42,28 @@ fn rejects_invalid_component_contracts() {
         assert!(Runtime::load(&yaml).is_err(), "{yaml}");
     }
 }
+
+#[test]
+fn hidden_component_waits_for_nested_input() {
+    let mut app = Runtime::load(
+        r#"
+state: { online: false, info: {} }
+components:
+  Label:
+    props: { label: string }
+    body: { type: text, text: "{{ label }}" }
+body:
+  type: column
+  children:
+    - { type: component, id: card, name: Label, if: online, bind: { label: info.name } }
+"#,
+    )
+    .unwrap();
+    assert!(app.update("online", Value::Boolean(true)).is_err());
+    app.update("info", serde_yaml_ng::from_str("{name: Ready}").unwrap())
+        .unwrap();
+    let tree = app.update("online", Value::Boolean(true)).unwrap();
+    let mut labels = vec![];
+    inspect(&tree, &mut labels, &mut vec![]);
+    assert_eq!(labels, ["Ready"]);
+}

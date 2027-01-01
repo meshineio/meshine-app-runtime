@@ -1,0 +1,5 @@
+id: io.meshine.sensor/1
+properties:
+  temperature: { type: integer, unit: °C }
+  online: { type: boolean }
+  stale: { type: boolean }

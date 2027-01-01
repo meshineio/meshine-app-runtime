@@ -101,7 +101,7 @@ fn rejects_unapproved_or_invalid_calls() {
 }
 
 #[test]
-fn invalid_snapshots_leave_the_previous_tree_intact() {
+fn invalid_snapshots_block_stale_controls_until_refresh() {
     let files = MockFiles {
         directory: "/".into(),
     };
@@ -115,7 +115,19 @@ fn invalid_snapshots_leave_the_previous_tree_intact() {
     let mut invalid = files.snapshot();
     invalid.insert("entries".into(), Value::Boolean(false));
     assert!(app.snapshot("files", invalid).is_err());
-    assert_eq!(app.render().unwrap(), before);
+    let Node::Column(rows) = &before else {
+        panic!()
+    };
+    let Node::Keyed { child, .. } = &rows[1] else {
+        panic!()
+    };
+    let Node::Button { id, .. } = child.as_ref() else {
+        panic!()
+    };
+    assert!(app.dispatch(id, "click").is_err());
+    assert!(matches!(app.render().unwrap(), Node::Text(_)));
+    assert_eq!(app.snapshot("files", files.snapshot()).unwrap(), before);
+    app.dispatch(id, "click").unwrap();
 }
 
 #[test]
@@ -145,4 +157,26 @@ fn checks_version_and_property_range() {
     assert!(load("audio", 50).is_err());
     assert!(load("audio/1", 101).is_err());
     assert!(load("audio/1", 100).is_ok());
+}
+
+#[test]
+fn hidden_object_fields_need_no_initial_value_but_properties_must_exist() {
+    let yaml = "body: { type: text, if: device.online, text: '{{ device.info.name }}' }";
+    let grant = || Grant {
+        service: serde_yaml_ng::from_str(
+            "id: device/1\nproperties: {online: {type: boolean}, info: {type: object}}",
+        )
+        .unwrap(),
+        snapshot: serde_yaml_ng::from_str("{online: false, info: {}}").unwrap(),
+    };
+    let load = |screen: &str| {
+        Runtime::load_with_services(screen, BTreeMap::from([("device".into(), grant())]))
+    };
+    assert!(load(&yaml.replace("info.name", "typo.name")).is_err());
+    let mut app = load(yaml).unwrap();
+    let snapshot = serde_yaml_ng::from_str("{online: true, info: {name: Desk}}").unwrap();
+    assert_eq!(
+        app.snapshot("device", snapshot).unwrap(),
+        Node::Column(vec![Node::Text("Desk".into())])
+    );
 }

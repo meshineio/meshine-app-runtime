@@ -230,3 +230,52 @@ fn invalid_acknowledgements_cancel_pending_and_queued_edits() {
         take(&mut app, 50, 6);
     }
 }
+
+#[test]
+fn repeated_slider_errors_are_charged_to_the_render_budget() {
+    let mut app=load(&format!("state:\n  items: [{}]\nbody:\n  type: slider\n  for: item in items\n  key: item\n  model: audio.volume\n  min: 0\n  max: 100", (0..900).map(|n|n.to_string()).collect::<Vec<_>>().join(",")),SERVICE).unwrap();
+    app.observe(MODEL, 20, 4).unwrap();
+    app.edit(MODEL, 40).unwrap();
+    let w = take(&mut app, 40, 4);
+    let tree = app.finish_write(w.id, Err("x".repeat(1024))).unwrap();
+    let Node::Column(rows) = tree else { panic!() };
+    let Node::Keyed { child, .. } = &rows[0] else {
+        panic!()
+    };
+    assert!(matches!(
+        child.as_ref(),
+        Node::Slider {
+            status: Status::Stale,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn disconnect_cannot_restore_pending_writes_when_rollback_reveals_missing_data() {
+    let audio = Grant {
+        service: serde_yaml_ng::from_str(SERVICE).unwrap(),
+        snapshot: BTreeMap::from([("volume".into(), Value::Integer(20))]),
+    };
+    let device = Grant {
+        service: serde_yaml_ng::from_str("id: device/1\nproperties: {info: {type: object}}")
+            .unwrap(),
+        snapshot: serde_yaml_ng::from_str("{info: {name: Desk}}").unwrap(),
+    };
+    let yaml = format!(
+        "{SCREEN}\n    - type: text\n      if: 24 >= audio.volume\n      text: '{{{{ device.info.name }}}}'"
+    );
+    let mut app = Runtime::load_with_services(
+        &yaml,
+        BTreeMap::from([("audio".into(), audio), ("device".into(), device)]),
+    )
+    .unwrap();
+    app.observe(MODEL, 20, 4).unwrap();
+    app.edit(MODEL, 30).unwrap();
+    app.snapshot("device", serde_yaml_ng::from_str("{info: {}}").unwrap())
+        .unwrap();
+    assert!(app.observe(MODEL, 101, 5).is_err());
+    assert!(matches!(app.render().unwrap(),Node::Text(text) if text.contains("Reload")));
+    assert!(app.edit(MODEL, 35).is_err());
+    assert!(app.take_writes().is_empty());
+}

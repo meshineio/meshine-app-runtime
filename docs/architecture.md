@@ -4,7 +4,7 @@ An app registers a bundle with the Meshine daemon. Web and mobile clients
 fetch it at startup. The host verifies the publisher and resolves resources
 inside the bundle. Transport, encryption and key exchange stay in host code.
 
-The proposed synchronous Rust core accepts three inputs.
+The synchronous Rust core accepts three kinds of input.
 
 - Load a validated screen with initial state and allowed service descriptions.
 - Dispatch a widget event by stable identity with an optional value.
@@ -15,18 +15,18 @@ Start with full screen evaluation. Vue and Flutter retain native focus and
 scroll state by key and own layout, painting and input. Measure the cost of
 large lists before introducing incremental updates.
 
-Treat bundles as untrusted. Before connecting to the daemon, bound input
-bytes, YAML expansion, depth, nodes, expression work and effects. Render
-plain text and restrict external URLs. The daemon checks grants on every
-operation. The host confirms sensitive actions using trusted UI.
+Treat bundles as untrusted. See the [host boundary and
+limits](manifest.md#meshine-registration-today). The host must confirm
+sensitive actions using trusted UI. Providers must check permissions on
+every operation.
 
-## Iteration plan
+## Prototype coverage
 
-Start with the local [counter](../runtime/examples/counter.yaml). Then run
-identical input sequences and compare trees and effects across Rust, Vue
-and Flutter for an audio slider, paged file browser and reconnecting sensor.
-Keep the current clients working during evaluation. Decide how to migrate
-existing blocks after these examples work.
+The [bridges](bridges.md) share a counter fixture. Vue and Flutter tests
+exercise clicks and keyed row reordering. The Meshine integration check
+compares the two Rust builds for an audio slider, paged file browser and
+reconnecting sensor. Live provider adapters, mobile packaging and migration
+of the existing clients remain open.
 
 See [manifest](manifest.md), [reactivity](reactivity.md) and
 [services](services.md). These proposals may change as examples reveal gaps.

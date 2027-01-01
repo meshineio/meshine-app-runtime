@@ -1,5 +1,6 @@
-//! Synchronous runtime prototype for trusted local screens.
+//! Synchronous screen runtime for local YAML and host-approved manifests.
 pub mod bridge;
+mod bundle;
 mod component;
 mod model;
 pub mod service;
@@ -37,6 +38,8 @@ struct ProgressBindings {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Screen {
+    id: Option<String>,
+    title: Option<String>,
     #[serde(default)]
     state: State,
     #[serde(default)]
@@ -53,6 +56,12 @@ struct Screen {
     components: BTreeMap<String, component::Component>,
     #[serde(skip)]
     instances: component::Instances,
+    #[serde(skip)]
+    budget: std::cell::Cell<usize>,
+    #[serde(skip)]
+    stale_snapshots: BTreeSet<String>,
+    #[serde(skip)]
+    reload_required: bool,
     body: Widget,
 }
 
@@ -145,7 +154,6 @@ fn display_error(mut message: String) -> String {
 }
 
 enum Request {
-    BrokenView,
     Loading(u64),
     Failed(String),
 }
@@ -175,11 +183,41 @@ struct Scope<'a> {
     requests: &'a BTreeMap<String, Request>,
     bindings: &'a BTreeMap<String, Binding>,
     services: &'a BTreeMap<String, Service>,
+    // During load, walk each template once even if no rows are present.
+    template_names: Option<Vec<&'a str>>,
     locals: Vec<(&'a str, &'a Value)>,
     prefix: String,
 }
 
 impl Scope<'_> {
+    fn deferred_path(&self, expr: &str) -> bool {
+        let Some(names) = &self.template_names else {
+            return false;
+        };
+        let mut fields = expr.trim().split('.');
+        let root = fields.next().unwrap();
+        // The service schema describes the property, not an object's nested fields.
+        let dynamic = if names.contains(&root) {
+            true
+        } else if let Some(service) = self.services.get(root) {
+            fields
+                .next()
+                .and_then(|name| service.properties.get(name))
+                .is_some_and(|p| matches!(p.kind, service::Type::Object))
+                && fields.clone().next().is_some()
+        } else {
+            matches!(self.state.get(root), Some(Value::Object(_)))
+                && fields.clone().next().is_some()
+        };
+        dynamic
+            && fields.all(|field| {
+                !field.is_empty()
+                    && field
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            })
+    }
+
     fn action(&self, text: &str) -> Result<Arc<Action>, String> {
         if let Some(event) = text.strip_prefix("emit(").and_then(|v| v.strip_suffix(')')) {
             return self
@@ -225,14 +263,22 @@ impl Scope<'_> {
             .get(alias)
             .and_then(|s| s.methods.get(method))
             .ok_or_else(|| format!("Unknown method '{path}'"))?;
-        let args = if args.trim().is_empty() {
-            Vec::new()
+        let inputs: Vec<_> = if args.trim().is_empty() {
+            vec![]
         } else {
-            args.split(',')
-                .map(|arg| evaluate(self, arg))
-                .collect::<Result<_, _>>()?
+            args.split(',').collect()
         };
-        spec.check_args(&args).map_err(|e| format!("{path}: {e}"))?;
+        if inputs.len() != spec.args.len() {
+            return Err(format!("{path}: expected {} arguments", spec.args.len()));
+        }
+        let mut args = Vec::new();
+        for (expr, kind) in inputs.into_iter().zip(&spec.args) {
+            if !self.deferred_path(expr) {
+                let value = evaluate(self, expr)?;
+                kind.check(&value).map_err(|e| format!("{path}: {e}"))?;
+                args.push(value);
+            }
+        }
         if let Some(name) = target {
             let initial = self.local(name)?;
             spec.result
@@ -260,6 +306,7 @@ impl Scope<'_> {
     }
 
     fn lookup(&self, path: &str) -> Result<&Value, String> {
+        self.screen.spend(16 + path.len())?;
         let mut parts = path.trim().split('.');
         let name = parts.next().unwrap();
         let mut value = self
@@ -290,11 +337,18 @@ fn scalar(scope: &Scope, expr: &str) -> Result<Value, String> {
     }
     match scope.lookup(expr)? {
         Value::List(_) | Value::Object(_) => Err(format!("Expected a scalar for '{expr}'")),
+        Value::String(text) => {
+            scope.screen.spend(text.len())?;
+            Ok(Value::String(text.clone()))
+        }
         value => Ok(value.clone()),
     }
 }
 
 fn integer(state: &Scope, expr: &str) -> Result<i64, String> {
+    if state.deferred_path(expr) {
+        return Ok(0);
+    }
     match scalar(state, expr)? {
         Value::Integer(n) => Ok(n),
         _ => Err(format!("Expected an integer for '{expr}'")),
@@ -319,7 +373,10 @@ fn evaluate(state: &Scope, expr: &str) -> Result<Value, String> {
             "loading" => Ok(Value::Boolean(matches!(request, Some(Request::Loading(_))))),
             "failed" => Ok(Value::Boolean(matches!(request, Some(Request::Failed(_))))),
             "error" => Ok(Value::String(match request {
-                Some(Request::Failed(message)) => message.clone(),
+                Some(Request::Failed(message)) => {
+                    state.screen.spend(message.len())?;
+                    message.clone()
+                }
                 _ => String::new(),
             })),
             _ => Err(format!("Unknown helper '{helper}'")),
@@ -329,6 +386,9 @@ fn evaluate(state: &Scope, expr: &str) -> Result<Value, String> {
 }
 
 fn boolean(state: &Scope, expr: &str) -> Result<bool, String> {
+    if state.deferred_path(expr) {
+        return Ok(false);
+    }
     match evaluate(state, expr)? {
         Value::Boolean(b) => Ok(b),
         _ => Err(format!("Expected a Boolean for '{expr}'")),
@@ -336,10 +396,16 @@ fn boolean(state: &Scope, expr: &str) -> Result<bool, String> {
 }
 
 fn interpolate(mut input: &str, state: &Scope) -> Result<String, String> {
+    state.screen.spend(input.len())?;
     let mut output = String::new();
     while let Some((prefix, rest)) = input.split_once("{{") {
+        state.screen.spend(32)?;
         output.push_str(prefix);
         let (expr, tail) = rest.split_once("}}").ok_or("Unclosed interpolation")?;
+        if state.deferred_path(expr) {
+            input = tail;
+            continue;
+        }
         match evaluate(state, expr)? {
             Value::String(s) => output.push_str(&s),
             Value::List(_) | Value::Object(_) => return Err("Expected scalar text".into()),
@@ -377,9 +443,10 @@ impl Widget {
         keys: &mut BTreeSet<String>,
         nodes: &mut Vec<Node>,
     ) -> Result<(), String> {
+        scope.screen.spend(256)?;
         match (&self.repeat, &self.key) {
             (None, None) => {
-                if self.visible(scope)? {
+                if self.visible(scope)? || scope.template_names.is_some() {
                     nodes.push(self.kind.render(scope, clicks)?);
                 }
             }
@@ -391,6 +458,7 @@ impl Widget {
                 if name.contains('.')
                     || name.parse::<i64>().is_ok()
                     || name.parse::<bool>().is_ok()
+                    || scope.deferred_path(name)
                     || scope.lookup(name).is_ok()
                 {
                     return Err(format!("Invalid or shadowed loop name '{name}'"));
@@ -398,10 +466,26 @@ impl Widget {
                 if key.trim().split('.').next() != Some(*name) {
                     return Err(format!("Expected a key from '{name}', got '{key}'"));
                 }
+                if scope.template_names.is_some() {
+                    if !scope.deferred_path(source)
+                        && !matches!(scope.lookup(source)?, Value::List(_))
+                    {
+                        return Err(format!("Expected a list for '{source}'"));
+                    }
+                    let mut row = scope.clone();
+                    row.template_names.as_mut().unwrap().push(name);
+                    if !row.deferred_path(key) {
+                        return Err(format!("Invalid key '{key}'"));
+                    }
+                    self.visible(&row)?;
+                    self.kind.render(&row, clicks)?;
+                    return Ok(());
+                }
                 let Value::List(items) = scope.lookup(source)? else {
                     return Err(format!("Expected a list for '{source}'"));
                 };
                 for item in items {
+                    scope.screen.spend(256 + scope.prefix.len())?;
                     let mut row = scope.clone();
                     row.locals.push((name, item));
                     let key = match row.lookup(key)? {
@@ -409,6 +493,7 @@ impl Widget {
                         Value::Integer(n) => n.to_string(),
                         _ => return Err("Expected a nonempty string or integer key".into()),
                     };
+                    scope.screen.spend(key.len())?;
                     if !keys.insert(key.clone()) {
                         return Err(format!("Duplicate sibling key '{key}'"));
                     }
@@ -469,7 +554,7 @@ impl Kind {
                     min: *min,
                     max: *max,
                     value,
-                    status: binding.status(),
+                    status: binding.status(scope.screen)?,
                 }
             }
             Self::Progress { bind } => Node::Progress {
@@ -479,6 +564,9 @@ impl Kind {
                 if id.trim().is_empty() || id.starts_with('@') {
                     return Err(format!("Invalid button ID '{id}'"));
                 }
+                scope
+                    .screen
+                    .spend(scope.prefix.len() + id.len() + on.click.len())?;
                 let id = format!("{}{id}", scope.prefix);
                 let disabled = bind
                     .disabled
@@ -500,17 +588,24 @@ impl Kind {
 
 impl Screen {
     fn resolve(&self) -> Result<(Node, Clicks), String> {
-        if self
-            .requests
-            .values()
-            .any(|status| matches!(status, Request::BrokenView))
-        {
+        if self.reload_required {
             return Ok((
-                Node::Text("Cannot display the failed request. Reload the screen.".into()),
+                Node::Text("Cannot display current data. Reload the screen.".into()),
                 Clicks::new(),
             ));
         }
         self.resolve_widgets()
+    }
+
+    // Charge repeated work before expanding rows or copying expression output.
+    fn spend(&self, cost: usize) -> Result<(), String> {
+        self.budget.set(
+            self.budget
+                .get()
+                .checked_sub(cost)
+                .ok_or("Screen render limit exceeded")?,
+        );
+        Ok(())
     }
 
     fn order_computed(&self) -> Result<Vec<String>, String> {
@@ -555,19 +650,35 @@ impl Screen {
             requests: &self.requests,
             services: &self.services,
             bindings: &self.bindings,
+            template_names: None,
             locals: Vec::new(),
             prefix: String::new(),
         }
     }
 
     fn resolve_widgets(&self) -> Result<(Node, Clicks), String> {
+        let resolved = self.walk(false)?;
+        if let Some(alias) = self.stale_snapshots.first() {
+            return Ok((
+                Node::Text(format!("Waiting for a valid snapshot from {alias}")),
+                Clicks::new(),
+            ));
+        }
+        Ok(resolved)
+    }
+
+    fn walk(&self, validate: bool) -> Result<(Node, Clicks), String> {
+        self.budget.set(1_048_576);
         let mut computed = State::new();
         for name in &self.computed_order {
             let value = evaluate(&self.scope(&computed), &self.computed[name])
                 .map_err(|error| format!("Computed '{name}': {error}"))?;
             computed.insert(name.clone(), value);
         }
-        let scope = self.scope(&computed);
+        let mut scope = self.scope(&computed);
+        if validate {
+            scope.template_names = Some(Vec::new());
+        }
         let mut clicks = Clicks::new();
         let mut nodes = Vec::new();
         self.body
@@ -587,7 +698,14 @@ impl Runtime {
     }
 
     pub fn load_with_services(yaml: &str, grants: BTreeMap<String, Grant>) -> Result<Self, String> {
-        let mut screen: Screen = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+        let screen: Screen = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+        Self::from_screen(screen, grants)
+    }
+
+    fn from_screen(mut screen: Screen, grants: BTreeMap<String, Grant>) -> Result<Self, String> {
+        if screen.computed.len() > 256 {
+            return Err("Computed property limit exceeded".into());
+        }
         let mut models = BTreeSet::new();
         screen.body.collect_models(&mut models, &mut 0);
         for (alias, Grant { service, snapshot }) in grants {
@@ -624,6 +742,7 @@ impl Runtime {
             .instances
             .initialize(&screen.body, &screen.components, false)?;
         screen.computed_order = screen.order_computed()?;
+        screen.walk(true)?;
         let (_, clicks) = screen.resolve()?;
         Ok(Self {
             screen,
@@ -632,6 +751,24 @@ impl Runtime {
             writes: Vec::new(),
             next_id: 1,
         })
+    }
+
+    pub fn screen_id(&self) -> Option<&str> {
+        self.screen.id.as_deref()
+    }
+    pub fn title(&self) -> Option<&str> {
+        self.screen.title.as_deref()
+    }
+
+    // A terminal host event must never roll back to an interactive pending view.
+    fn require_reload(&mut self) -> Result<Node, String> {
+        self.screen.reload_required = true;
+        self.screen.requests.clear();
+        self.screen.bindings.clear();
+        self.calls.clear();
+        self.writes.clear();
+        self.clicks.clear();
+        self.render()
     }
 
     pub fn take_calls(&mut self) -> Vec<Call> {
@@ -643,19 +780,33 @@ impl Runtime {
         alias: &str,
         values: BTreeMap<String, Value>,
     ) -> Result<Node, String> {
+        self.apply_snapshot(alias, Ok(values))
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        alias: &str,
+        values: Result<State, String>,
+    ) -> Result<Node, String> {
         let service = self
             .screen
             .services
             .get(alias)
             .ok_or_else(|| format!("Unknown service '{alias}'"))?;
-        service.check_snapshot(&values)?;
-        let mut values = values;
-        for (name, value) in &mut values {
-            if let Some(binding) = self.screen.bindings.get(&format!("{alias}.{name}")) {
-                *value = Value::Integer(binding.display());
+        self.screen.stale_snapshots.remove(alias);
+        let checked = values.and_then(|values| service.check_snapshot(&values).map(|_| values));
+        let result = checked.and_then(|mut values| {
+            for (name, value) in &mut values {
+                if let Some(binding) = self.screen.bindings.get(&format!("{alias}.{name}")) {
+                    *value = Value::Integer(binding.display());
+                }
             }
-        }
-        self.replace(alias, Value::Object(values))
+            self.replace(alias, Value::Object(values))
+        });
+        result.inspect_err(|_| {
+            self.screen.stale_snapshots.insert(alias.into());
+            self.clicks.clear();
+        })
     }
 
     pub fn render(&self) -> Result<Node, String> {
@@ -716,7 +867,7 @@ impl Runtime {
             Err(error) => error,
         };
         self.transition(&name, Some(Request::Failed(display_error(error))), None)
-            .or_else(|_| self.transition(&name, Some(Request::BrokenView), None))
+            .or_else(|_| self.require_reload())
     }
 
     fn replace(&mut self, name: &str, value: Value) -> Result<Node, String> {

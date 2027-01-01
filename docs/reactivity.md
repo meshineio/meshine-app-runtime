@@ -48,7 +48,10 @@ Local state supports signed integers, Booleans, strings, lists and objects. Expr
 a name, use a literal or compare two integers with `>=`. Use braces inside
 text and write expressions directly under `bind`. Progress requires an
 integer. A button's optional `disabled` binding requires a Boolean and
-defaults to false. The runtime checks bindings when their widgets become visible.
+defaults to false. Loading checks hidden widgets and empty list templates. Row data and fields inside objects have no declared schema. They are
+checked when used by a visible widget. Give conditional buttons distinct
+IDs even when they cannot be visible at the same time. Slider IDs are
+assigned by template order at load time, so identical models stay distinct.
 
 Each successful click applies checked integer addition and renders the
 whole screen. The runtime checks the disabled binding again before
@@ -78,6 +81,7 @@ Nested loops can read outer row fields. Each `if` requires a Boolean.
 Call `Runtime::update("items", Value::List(rows))` to replace the list.
 The runtime returns a new tree with a `Node::Keyed` wrapper for each visible
 row. A root widget with either directive renders inside a column.
+Give each button template a distinct ID within its screen or component, even in separate loops.
 Pass the rendered button ID unchanged to `dispatch`. The runtime reserves
 IDs starting with `@` for keyed rows. Reordering preserves IDs, and hidden
 or removed buttons reject clicks. A failed update preserves the previous

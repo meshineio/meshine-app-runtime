@@ -27,14 +27,44 @@ final class RuntimeSession {
 
   Map<String, dynamic> send(Map<String, dynamic> command) {
     if (_handle == nullptr) throw StateError('Session disposed');
-    final input = jsonEncode(command).toNativeUtf8();
+    final op = command['op'];
+    final fallback = switch (op) {
+      'snapshot' => {'op': op, 'alias': command['alias'], 'values': null},
+      'observe' => {'op': op, 'model': command['model'], 'value': null},
+      'finish_call' => {
+        'op': op,
+        'id': command['id'],
+        'result': {'Err': 'Result unavailable'},
+      },
+      'finish_write' => {'op': op, 'id': command['id'], 'result': null},
+      _ => null,
+    };
+    String input;
+    try {
+      input = jsonEncode(command);
+      if (fallback != null && utf8.encode(input).length > 1048576) input = jsonEncode(fallback);
+    } on StackOverflowError {
+      if (fallback == null) rethrow;
+      input = jsonEncode(fallback);
+    } on JsonUnsupportedObjectError {
+      if (fallback == null) rethrow;
+      input = jsonEncode(fallback);
+    }
+    var response = _invoke(input);
+    if (response['invalid_command'] == true && fallback != null) {
+      response = _invoke(jsonEncode(fallback));
+    }
+    if (response.containsKey('error')) throw StateError(response['error'] as String);
+    return response;
+  }
+
+  Map<String, dynamic> _invoke(String json) {
+    final input = json.toNativeUtf8();
     try {
       final result = _send(_handle, input);
       if (result == nullptr) throw StateError('Native command failed');
       try {
-        final response = jsonDecode(result.toDartString()) as Map<String, dynamic>;
-        if (response.containsKey('error')) throw StateError(response['error'] as String);
-        return response;
+        return jsonDecode(result.toDartString()) as Map<String, dynamic>;
       } finally {
         _freeString(result);
       }
