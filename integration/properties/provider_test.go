@@ -1,0 +1,70 @@
+// Overlaid onto Remote Control to exercise its encrypted handlers without hardware.
+package remotecontrol_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"testing"
+	"time"
+
+	"github.com/jfreymuth/pulse/proto"
+	"github.com/stretchr/testify/require"
+
+	remotecontrol "github.com/xconnio/remotecontrol-app"
+)
+
+func TestRuntimeProperty(t *testing.T) {
+	for _, client := range []string{"node", "dart"} {
+		t.Run(client, func(t *testing.T) {
+			sessions := setupRouterAndConnectSessions(t, 2)
+			device := &mixer{proto.ChannelVolumes{32768, 16384}}
+			audio := remotecontrol.AudioForTest(device)
+			r := remotecontrol.New(nil, nil, audio, true)
+			require.NoError(t, r.Register(sessions[0]))
+
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "node", "integration/properties/client.mjs")
+			if client == "dart" {
+				cmd = exec.CommandContext(ctx, "dart", "--packages=bindings/dart/.dart_tool/package_config.json", "integration/properties/client.dart")
+			}
+			cmd.Dir = os.Getenv("RUNTIME_ROOT")
+			cmd.Stderr = os.Stderr
+			input, err := cmd.StdinPipe()
+			require.NoError(t, err)
+			output, err := cmd.StdoutPipe()
+			require.NoError(t, err)
+			require.NoError(t, cmd.Start())
+			lines := bufio.NewScanner(output)
+			for step := range 3 {
+				require.True(t, lines.Scan())
+				var edit map[string]any
+				require.NoError(t, json.Unmarshal(lines.Bytes(), &edit))
+				var payload any
+				if step == 0 {
+					require.Nil(t, edit)
+				} else {
+					require.NotNil(t, edit)
+					payload = edit
+				}
+				if step == 2 {
+					// A second controller changes the device before the next write arrives.
+					require.NoError(t, audio.SetVolume(25))
+				}
+				reply, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, payload)
+				require.NoError(t, err)
+				_, err = fmt.Fprintln(input, string(reply))
+				require.NoError(t, err)
+			}
+			require.NoError(t, input.Close())
+			require.False(t, lines.Scan())
+			require.NoError(t, lines.Err())
+			require.NoError(t, cmd.Wait())
+			require.Equal(t, proto.ChannelVolumes{16384, 8192}, device.channels)
+		})
+	}
+}
