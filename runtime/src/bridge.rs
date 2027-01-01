@@ -124,3 +124,52 @@ impl Session {
         Ok(json!({"tree":tree,"calls":app.take_calls(),"writes":app.take_writes()}).to_string())
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use super::Session;
+    use std::ffi::{CStr, CString, c_char};
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn meshine_new() -> *mut Session {
+        Box::into_raw(Box::new(Session::new()))
+    }
+
+    /// Safety: the caller owns the live session exclusively and supplies a
+    /// NUL-terminated UTF-8 string. Free the result with meshine_free_string.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn meshine_send(
+        session: *mut Session,
+        input: *const c_char,
+    ) -> *mut c_char {
+        if session.is_null() || input.is_null() {
+            return std::ptr::null_mut();
+        }
+        let Ok(input) = unsafe { CStr::from_ptr(input) }.to_str() else {
+            return std::ptr::null_mut();
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            unsafe { &mut *session }.send(input)
+        }));
+        result
+            .ok()
+            .and_then(|s| CString::new(s).ok())
+            .map_or(std::ptr::null_mut(), CString::into_raw)
+    }
+
+    /// Safety: pass a live pointer returned by meshine_send exactly once.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn meshine_free_string(ptr: *mut c_char) {
+        if !ptr.is_null() {
+            drop(unsafe { CString::from_raw(ptr) });
+        }
+    }
+
+    /// Safety: pass a live pointer returned by meshine_new exactly once.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn meshine_free(session: *mut Session) {
+        if !session.is_null() {
+            drop(unsafe { Box::from_raw(session) });
+        }
+    }
+}

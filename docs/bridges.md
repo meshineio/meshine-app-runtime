@@ -39,3 +39,20 @@ The parent owns the session and passes emitted commands to `session.send`
 as JSON. Replace the tree on success and handle the returned effects.
 Run `npm run test:runtime` in `web/` for the WebAssembly trace and Vue
 integration tests. The existing manifest renderer remains available.
+
+## Dart
+
+Import `package:app_engine/runtime_session.dart`. Pass a dynamic library
+to `RuntimeSession`, call `send` with a command map and dispose the session
+in a finally block or the owning widget's dispose method. Native errors
+surface as Dart `StateError`s. Applications package the Rust library for
+their target platform. To run the native integration tests on Linux from
+the repository root, use the following commands.
+
+```sh
+(cd runtime && cargo build --locked)
+export MESHINE_RUNTIME="$PWD/runtime/target/debug/libmeshine_runtime.so"
+cd packages/renderer-dart
+flutter pub get
+flutter test integration
+```
