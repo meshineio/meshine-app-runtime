@@ -30,6 +30,14 @@ enum Command {
         alias: String,
         values: serde_json::Value,
     },
+    PollProperty {
+        model: String,
+    },
+    FinishProperty {
+        id: u64,
+        #[serde(default)]
+        result: serde_json::Value,
+    },
     Observe {
         model: String,
         #[serde(default)]
@@ -63,6 +71,7 @@ use wasm_bindgen::prelude::*;
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub struct Session {
     runtime: Option<Runtime>,
+    properties: crate::property::Properties,
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -106,7 +115,14 @@ impl Session {
             return self.execute(Command::Render);
         }
         let app = self.runtime.as_mut().ok_or("Load a screen first")?;
+        let mut requests = Vec::new();
         let tree = match cmd {
+            Command::PollProperty { model } => {
+                let tree = app.render()?;
+                requests.extend(self.properties.poll(app, model)?);
+                Ok(tree)
+            }
+            Command::FinishProperty { id, result } => self.properties.finish(app, id, result),
             Command::Load { .. } | Command::LoadBundle { .. } => unreachable!(),
             Command::Render => app.render(),
             Command::Click { id } => app.dispatch(&id, "click"),
@@ -128,7 +144,10 @@ impl Session {
                 }
             },
             Command::Edit { model, value } => app.edit(&model, value),
-            Command::Disconnect { model } => app.disconnect(&model),
+            Command::Disconnect { model } => {
+                self.properties.disconnect(&model);
+                app.disconnect(&model)
+            }
             // Decode provider payloads after reading the ID so a malformed result
             // still completes the matching request.
             Command::FinishWrite { id, result } => match serde_json::from_value(result) {
@@ -141,7 +160,19 @@ impl Session {
                 app.finish_call(id, outcome)
             }
         }?;
-        let mut response = json!({"tree":tree,"calls":app.take_calls(),"writes":app.take_writes()});
+        let mut writes = app.take_writes();
+        writes.retain(|write| {
+            if let Some(request) = self.properties.write(write) {
+                requests.push(request);
+                false
+            } else {
+                true
+            }
+        });
+        let mut response = json!({"tree":tree,"calls":app.take_calls(),"writes":writes});
+        if !requests.is_empty() {
+            response["properties"] = json!(requests);
+        }
         if let Some(title) = app.title() {
             response["title"] = json!(title);
         }

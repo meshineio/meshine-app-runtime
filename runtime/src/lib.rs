@@ -3,6 +3,7 @@ pub mod bridge;
 mod bundle;
 mod component;
 mod model;
+mod property;
 pub mod service;
 use model::Binding;
 pub use model::{Status, Write};

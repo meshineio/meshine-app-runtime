@@ -82,3 +82,67 @@ fn invalid_samples_disable_edits() {
     let view = send(&mut session, json!({"op":"render"}));
     assert_eq!(view["tree"]["Column"][0]["Slider"]["status"], "Stale");
 }
+
+#[test]
+fn property_requests_track_revisions_restarts_and_late_replies() {
+    let mut s = Session::new();
+    let yaml = include_str!("../../examples/runtime/volume.yaml");
+    let service: Value =
+        serde_yaml_ng::from_str(include_str!("../../examples/runtime/audio.service.yaml")).unwrap();
+    send(
+        &mut s,
+        json!({"op":"load","yaml":yaml,"grants":{"audio":{"service":service,"snapshot":{"volume":0}}}}),
+    );
+    let poll = json!({"op":"poll_property","model":"audio.volume"});
+    let edit = |value| json!({"op":"edit","model":"audio.volume","value":value});
+    let finish = |id: Value, result: Value| json!({"op":"finish_property","id":id,"result":result});
+    let request = |response: Value| response["properties"][0]["id"].clone();
+    let first = request(send(&mut s, poll.clone()));
+    assert!(send(&mut s, poll.clone()).get("properties").is_none());
+    let sample = json!({"epoch":"a","value":25,"revision":4});
+    send(&mut s, finish(first, sample.clone()));
+    let late = request(send(&mut s, poll.clone()));
+    let write = send(&mut s, edit(50));
+    assert_eq!(write["writes"], json!([]));
+    assert_eq!(
+        write["properties"][0]["payload"],
+        json!({"epoch":"a","base_revision":4,"value":50})
+    );
+    send(&mut s, edit(80));
+    assert_eq!(
+        send(&mut s, finish(late, Value::Null))["tree"]["Column"][1]["Text"],
+        "Volume: 80%"
+    );
+    let next = send(
+        &mut s,
+        finish(request(write), json!({"epoch":"a","value":50,"revision":5})),
+    );
+    assert_eq!(next["properties"][0]["payload"]["base_revision"], 5);
+    let conflict = send(
+        &mut s,
+        finish(
+            request(next),
+            json!({"epoch":"a","value":30,"revision":6,"conflict":true}),
+        ),
+    );
+    assert_eq!(conflict["tree"]["Column"][1]["Text"], "Volume: 30%");
+    assert!(conflict.get("properties").is_none());
+    let write = request(send(&mut s, edit(10)));
+    send(&mut s, edit(20));
+    let restart = send(
+        &mut s,
+        finish(
+            write,
+            json!({"epoch":"b","revision":1,"value":40,"conflict":true}),
+        ),
+    );
+    assert_eq!(restart["tree"]["Column"][1]["Text"], "Volume: 40%");
+    assert!(restart.get("properties").is_none());
+    let write = send(&mut s, edit(90));
+    assert_eq!(write["properties"][0]["payload"]["epoch"], "b");
+    let failed = send(&mut s, finish(request(write), Value::Null));
+    assert_eq!(failed["tree"]["Column"][0]["Slider"]["status"], "Stale");
+    let late = request(send(&mut s, poll));
+    send(&mut s, json!({"op":"disconnect","model":"audio.volume"}));
+    assert_eq!(send(&mut s, finish(late, sample)), failed);
+}

@@ -36,7 +36,7 @@ final class RuntimeSession {
         'id': command['id'],
         'result': {'Err': 'Result unavailable'},
       },
-      'finish_write' => {'op': op, 'id': command['id'], 'result': null},
+      'finish_write' || 'finish_property' => {'op': op, 'id': command['id'], 'result': null},
       _ => null,
     };
     String input;
@@ -78,4 +78,19 @@ final class RuntimeSession {
     _free(_handle);
     _handle = nullptr;
   }
+}
+
+/// Routes come from the host's grants, never the screen.
+Future<Map<String, dynamic>> completeProperty(
+  Map<String, dynamic> request,
+  Map<String, Future<Object?> Function(Map<String, dynamic>?)> routes,
+) async {
+  Object? result;
+  try {
+    final invoke = routes[request['model']];
+    if (invoke != null) result = await invoke(request['payload'] as Map<String, dynamic>?);
+  } catch (_) {
+    // An uncertain write must be refreshed, never retried.
+  }
+  return {'op': 'finish_property', 'id': request['id'], 'result': result};
 }
