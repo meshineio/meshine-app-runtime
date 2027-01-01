@@ -14,7 +14,7 @@ pub enum Type {
 }
 
 impl Type {
-    fn check(&self, value: &Value) -> Result<(), String> {
+    pub(crate) fn check(&self, value: &Value) -> Result<(), String> {
         match (self, value) {
             (Self::Integer, Value::Integer(_))
             | (Self::Boolean, Value::Boolean(_))
@@ -114,6 +114,7 @@ pub struct Grant {
 /// A request addressed by the alias in the host's grant table.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
+    pub id: u64,
     pub alias: String,
     pub method: String,
     pub args: Vec<Value>,

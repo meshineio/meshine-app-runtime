@@ -40,6 +40,8 @@ struct Screen {
     services: BTreeMap<String, Service>,
     #[serde(skip)]
     bindings: BTreeMap<String, Binding>,
+    #[serde(skip)]
+    requests: BTreeMap<String, Request>,
     body: Widget,
 }
 
@@ -114,9 +116,20 @@ pub enum Node {
     },
 }
 
+fn display_error(mut message: String) -> String {
+    message.truncate(message.floor_char_boundary(1024));
+    message
+}
+
+enum Request {
+    BrokenView,
+    Loading(u64),
+    Failed(String),
+}
+
 enum Action {
     Increment { target: String, amount: i64 },
-    Call(Call),
+    Call { target: Option<String>, call: Call },
 }
 
 type Clicks = BTreeMap<String, (bool, Action)>;
@@ -132,6 +145,7 @@ pub struct Runtime {
 #[derive(Clone)]
 struct Scope<'a> {
     state: &'a State,
+    requests: &'a BTreeMap<String, Request>,
     bindings: &'a BTreeMap<String, Binding>,
     services: &'a BTreeMap<String, Service>,
     locals: Vec<(&'a str, &'a Value)>,
@@ -154,6 +168,10 @@ impl Scope<'_> {
             .strip_suffix(')')
             .and_then(|s| s.split_once('('))
             .ok_or_else(|| format!("Invalid action '{text}'"))?;
+        let (target, path) = match path.split_once('=') {
+            Some((name, path)) => (Some(name.trim()), path.trim()),
+            None => (None, path),
+        };
         let (alias, method) = path
             .split_once('.')
             .ok_or_else(|| format!("Expected service method '{path}'"))?;
@@ -170,11 +188,30 @@ impl Scope<'_> {
                 .collect::<Result<_, _>>()?
         };
         spec.check_args(&args).map_err(|e| format!("{path}: {e}"))?;
-        Ok(Action::Call(Call {
-            alias: alias.into(),
-            method: method.into(),
-            args,
-        }))
+        if let Some(name) = target {
+            let initial = self.local(name)?;
+            spec.result
+                .as_ref()
+                .ok_or_else(|| format!("No result declared for '{path}'"))?
+                .check(initial)
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(Action::Call {
+            target: target.map(String::from),
+            call: Call {
+                id: 0,
+                alias: alias.into(),
+                method: method.into(),
+                args,
+            },
+        })
+    }
+
+    fn local(&self, name: &str) -> Result<&Value, String> {
+        self.state
+            .get(name)
+            .filter(|_| !self.services.contains_key(name) && !name.contains('.'))
+            .ok_or_else(|| format!("Expected local state '{name}'"))
     }
 
     fn lookup(&self, path: &str) -> Result<&Value, String> {
@@ -223,6 +260,24 @@ fn evaluate(state: &Scope, expr: &str) -> Result<Value, String> {
         return Ok(Value::Boolean(
             integer(state, left)? >= integer(state, right)?,
         ));
+    }
+    if let Some((helper, name)) = expr
+        .trim()
+        .strip_suffix(')')
+        .and_then(|s| s.split_once('('))
+    {
+        let name = name.trim();
+        state.local(name)?;
+        let request = state.requests.get(name);
+        return match helper {
+            "loading" => Ok(Value::Boolean(matches!(request, Some(Request::Loading(_))))),
+            "failed" => Ok(Value::Boolean(matches!(request, Some(Request::Failed(_))))),
+            "error" => Ok(Value::String(match request {
+                Some(Request::Failed(message)) => message.clone(),
+                _ => String::new(),
+            })),
+            _ => Err(format!("Unknown helper '{helper}'")),
+        };
     }
     scalar(state, expr)
 }
@@ -396,8 +451,23 @@ impl Kind {
 
 impl Screen {
     fn resolve(&self) -> Result<(Node, Clicks), String> {
+        if self
+            .requests
+            .values()
+            .any(|status| matches!(status, Request::BrokenView))
+        {
+            return Ok((
+                Node::Text("Cannot display the failed request. Reload the screen.".into()),
+                Clicks::new(),
+            ));
+        }
+        self.resolve_widgets()
+    }
+
+    fn resolve_widgets(&self) -> Result<(Node, Clicks), String> {
         let scope = Scope {
             state: &self.state,
+            requests: &self.requests,
             services: &self.services,
             bindings: &self.bindings,
             locals: Vec::new(),
@@ -498,7 +568,56 @@ impl Runtime {
         if self.screen.services.contains_key(name) {
             return Err(format!("Use a service snapshot for '{name}'"));
         }
-        self.replace(name, value)
+        self.transition(name, None, Some(value))
+    }
+
+    // Resolve the result and its status together so handlers match the returned tree.
+    fn transition(
+        &mut self,
+        name: &str,
+        request: Option<Request>,
+        value: Option<Value>,
+    ) -> Result<Node, String> {
+        let previous = self.screen.requests.remove(name);
+        if let Some(request) = request {
+            self.screen.requests.insert(name.into(), request);
+        }
+        let result = if let Some(value) = value {
+            self.replace(name, value)
+        } else {
+            self.screen.resolve().map(|(node, clicks)| {
+                self.clicks = clicks;
+                node
+            })
+        };
+        if result.is_err() {
+            self.screen.requests.remove(name);
+            if let Some(previous) = previous {
+                self.screen.requests.insert(name.into(), previous);
+            }
+        }
+        result
+    }
+
+    /// Only the latest request for a local state variable may replace its value.
+    pub fn finish_call(&mut self, id: u64, result: Result<Value, String>) -> Result<Node, String> {
+        let Some((name, _)) =
+            self.screen.requests.iter().find(
+                |(_, request)| matches!(request, Request::Loading(current) if *current == id),
+            )
+        else {
+            return self.render();
+        };
+        let name = name.clone();
+        let error = match result {
+            Ok(value) => match self.update(&name, value) {
+                Ok(tree) => return Ok(tree),
+                Err(error) => error,
+            },
+            Err(error) => error,
+        };
+        self.transition(&name, Some(Request::Failed(display_error(error))), None)
+            .or_else(|_| self.transition(&name, Some(Request::BrokenView), None))
     }
 
     fn replace(&mut self, name: &str, value: Value) -> Result<Node, String> {
@@ -535,9 +654,15 @@ impl Runtime {
             return Err(format!("Button '{id}' is disabled"));
         }
         match action {
-            Action::Call(call) => {
-                let tree = self.render()?;
-                self.calls.push(call.clone());
+            Action::Call { target, call } => {
+                let mut call = call.clone();
+                call.id = self.next_id;
+                let tree = match target.clone() {
+                    Some(name) => self.transition(&name, Some(Request::Loading(call.id)), None)?,
+                    None => self.render()?,
+                };
+                self.next_id += 1;
+                self.calls.push(call);
                 Ok(tree)
             }
             Action::Increment { target, amount } => {
