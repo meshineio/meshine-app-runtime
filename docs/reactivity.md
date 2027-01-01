@@ -24,6 +24,32 @@ and dispatch by key so sorting preserves identity. Reject stale events for
 removed rows. Track subscriptions for mounted bindings and release them
 when the last consumer disappears.
 
-Initially support integer names in text and checked integer addition in
-click handlers. Extend the grammar only with tested examples. Evaluate
-read-only computed properties and component scopes after the basics work.
+## Supported in the Rust prototype
+
+The [limited counter](../runtime/examples/limit.yaml) shows three ways to
+display the same state.
+
+```yaml
+- type: text
+  text: "{{ count }} of {{ limit }}"
+- type: progress
+  bind:
+    value: count
+- type: button
+  id: next
+  text: Next
+  bind:
+    disabled: count >= limit
+  on:
+    click: count += 1
+```
+
+Local state supports signed integers and Booleans. Expressions can read
+a name, use a literal or compare two integers with `>=`. Use braces inside
+text and write expressions directly under `bind`. Progress requires an
+integer. A button's optional `disabled` binding requires a Boolean and
+defaults to false. Loading fails for unknown names or mismatched types.
+
+Each successful click applies checked integer addition and renders the
+whole screen. The runtime checks the disabled binding again before
+dispatch so a delayed click cannot increment the counter past its limit.
