@@ -36,6 +36,10 @@ struct ProgressBindings {
 struct Screen {
     #[serde(default)]
     state: State,
+    #[serde(default)]
+    computed: BTreeMap<String, String>,
+    #[serde(skip)]
+    computed_order: Vec<String>,
     #[serde(skip)]
     services: BTreeMap<String, Service>,
     #[serde(skip)]
@@ -145,6 +149,7 @@ pub struct Runtime {
 #[derive(Clone)]
 struct Scope<'a> {
     state: &'a State,
+    computed: &'a State,
     requests: &'a BTreeMap<String, Request>,
     bindings: &'a BTreeMap<String, Binding>,
     services: &'a BTreeMap<String, Service>,
@@ -223,6 +228,7 @@ impl Scope<'_> {
             .rev()
             .find(|(n, _)| *n == name)
             .map(|(_, v)| *v)
+            .or_else(|| self.computed.get(name))
             .or_else(|| self.state.get(name));
         for field in parts {
             value = match value {
@@ -464,15 +470,59 @@ impl Screen {
         self.resolve_widgets()
     }
 
-    fn resolve_widgets(&self) -> Result<(Node, Clicks), String> {
-        let scope = Scope {
+    fn order_computed(&self) -> Result<Vec<String>, String> {
+        let mut dependencies = BTreeMap::new();
+        for (name, expr) in &self.computed {
+            if self.state.contains_key(name)
+                || !name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+                || name.parse::<bool>().is_ok()
+            {
+                return Err(format!("Invalid or conflicting computed name '{name}'"));
+            }
+            // Only scalar operands can refer to computed values. Request helpers
+            // take a local state name and cannot depend on computed properties.
+            let inputs: BTreeSet<_> = expr
+                .split(">=")
+                .map(str::trim)
+                .filter(|input| self.computed.contains_key(*input))
+                .collect();
+            dependencies.insert(name, inputs);
+        }
+        let mut order = Vec::new();
+        while !dependencies.is_empty() {
+            let Some((&name, _)) = dependencies.iter().find(|(_, inputs)| inputs.is_empty()) else {
+                return Err("Cycle in computed properties".into());
+            };
+            dependencies.remove(name);
+            for inputs in dependencies.values_mut() {
+                inputs.remove(name.as_str());
+            }
+            order.push(name.clone());
+        }
+        Ok(order)
+    }
+
+    fn scope<'a>(&'a self, computed: &'a State) -> Scope<'a> {
+        Scope {
+            computed,
             state: &self.state,
             requests: &self.requests,
             services: &self.services,
             bindings: &self.bindings,
             locals: Vec::new(),
             prefix: String::new(),
-        };
+        }
+    }
+
+    fn resolve_widgets(&self) -> Result<(Node, Clicks), String> {
+        let mut computed = State::new();
+        for name in &self.computed_order {
+            let value = evaluate(&self.scope(&computed), &self.computed[name])
+                .map_err(|error| format!("Computed '{name}': {error}"))?;
+            computed.insert(name.clone(), value);
+        }
+        let scope = self.scope(&computed);
         let mut clicks = Clicks::new();
         let mut nodes = Vec::new();
         self.body
@@ -525,6 +575,7 @@ impl Runtime {
             screen.state.insert(alias.clone(), Value::Object(snapshot));
             screen.services.insert(alias, service);
         }
+        screen.computed_order = screen.order_computed()?;
         let (_, clicks) = screen.resolve()?;
         Ok(Self {
             screen,
