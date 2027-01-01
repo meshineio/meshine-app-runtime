@@ -1,6 +1,6 @@
 //! Load a resolved manifest from an authenticated host. The host supplies
 //! approved grants separately and verifies publisher and device identity.
-use crate::{Grant, Runtime, Screen};
+use crate::{Grant, Runtime, Screen, model::Binding};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -52,28 +52,56 @@ impl Runtime {
         bundle: Value,
         grants: BTreeMap<String, Grant>,
     ) -> Result<Self, String> {
-        validate(&bundle, 0, &mut 10_000)?;
-        let mut manifest: Manifest = serde_json::from_value(bundle).map_err(|e| e.to_string())?;
-        if id.is_empty() || manifest.app.id != id {
-            return Err("Unexpected manifest identity".into());
-        }
-        if manifest.uses.len() != grants.len()
-            || manifest.uses.iter().any(|(alias, version)| {
-                !grants.get(alias).is_some_and(|g| &g.service.id == version)
-            })
-        {
-            return Err("Requested services do not match approved grants".into());
-        }
-        let entry = manifest
-            .screens
-            .remove(&manifest.entry_screen)
-            .ok_or("Missing entry screen")?;
-        let screen: Screen = serde_json::from_value(entry).map_err(|e| e.to_string())?;
-        if screen.id.as_ref() != Some(&manifest.entry_screen) {
-            return Err("Unexpected entry screen identity".into());
-        }
-        Self::from_screen(screen, grants)
+        Self::from_screen(entry_screen(id, bundle, &grants)?, grants)
     }
+
+    // Poll writable properties the screen only displays, like the ones it binds.
+    fn bind_reads(&mut self) {
+        let screen = &mut self.screen;
+        let reads = screen.reads.borrow();
+        for (alias, service) in &screen.services {
+            for (name, property) in service.properties.iter().filter(|(_, p)| p.writable) {
+                let model = format!("{alias}.{name}");
+                if (reads.contains(&model) || reads.contains(alias))
+                    && let crate::Value::Integer(value) = property.placeholder()
+                {
+                    screen
+                        .bindings
+                        .entry(model)
+                        .or_insert_with(|| Binding::new(value, property.min, property.max));
+                }
+            }
+        }
+    }
+}
+
+fn entry_screen(
+    id: &str,
+    bundle: Value,
+    grants: &BTreeMap<String, Grant>,
+) -> Result<Screen, String> {
+    validate(&bundle, 0, &mut 10_000)?;
+    let mut manifest: Manifest = serde_json::from_value(bundle).map_err(|e| e.to_string())?;
+    if id.is_empty() || manifest.app.id != id {
+        return Err("Unexpected manifest identity".into());
+    }
+    if manifest.uses.len() != grants.len()
+        || manifest
+            .uses
+            .iter()
+            .any(|(alias, version)| !grants.get(alias).is_some_and(|g| &g.service.id == version))
+    {
+        return Err("Requested services do not match approved grants".into());
+    }
+    let entry = manifest
+        .screens
+        .remove(&manifest.entry_screen)
+        .ok_or("Missing entry screen")?;
+    let screen: Screen = serde_json::from_value(entry).map_err(|e| e.to_string())?;
+    if screen.id.as_ref() != Some(&manifest.entry_screen) {
+        return Err("Unexpected entry screen identity".into());
+    }
+    Ok(screen)
 }
 
 /// A host-approved description received separately from the untrusted bundle.
@@ -82,7 +110,11 @@ impl Runtime {
 pub(crate) struct Provider {
     capability: String,
     service: crate::Service,
+    /// Writable properties each have their own revisioned route.
+    #[serde(default)]
     routes: BTreeMap<String, String>,
+    /// A read-only service returns all its properties from this route.
+    snapshot: Option<String>,
 }
 
 pub(crate) fn load_properties(
@@ -90,7 +122,7 @@ pub(crate) fn load_properties(
     bundle: Value,
     providers: Vec<Value>,
     access: &crate::access::Access,
-) -> Result<(Runtime, Value), String> {
+) -> Result<(Runtime, Value, bool), String> {
     let uses: BTreeMap<String, String> = serde_json::from_value(
         bundle
             .get("uses")
@@ -120,6 +152,7 @@ pub(crate) fn load_properties(
             capability,
             service,
             routes: endpoints,
+            snapshot: source,
         } = catalog.remove(&id).ok_or("Missing approved provider")?;
         if alias.len() > 256
             || capability.len() > 256
@@ -127,15 +160,36 @@ pub(crate) fn load_properties(
             || routes.len() + service.properties.len() > 256
             || !service.methods.is_empty()
             || !service.events.is_empty()
-            || endpoints.len() != service.properties.len()
         {
             return Err("Expected a property provider".into());
+        }
+        if let Some(route) = source {
+            if !access.permits(&route, ".snapshot")
+                || !endpoints.is_empty()
+                || service.properties.values().any(|p| p.writable)
+            {
+                return Err("Expected a read-only service in the provider's namespace".into());
+            }
+            let snapshot = service
+                .properties
+                .iter()
+                .map(|(name, property)| (name.clone(), property.placeholder()))
+                .collect();
+            routes.insert(
+                alias.clone(),
+                serde_json::json!({"capability":capability,"route":route}),
+            );
+            grants.insert(alias, Grant { service, snapshot });
+            continue;
+        }
+        if endpoints.len() != service.properties.len() {
+            return Err("Expected a route for each property".into());
         }
         let mut snapshot = BTreeMap::new();
         for (name, property) in &service.properties {
             let route = endpoints
                 .get(name)
-                .filter(|route| access.permits(route))
+                .filter(|route| access.permits(route, ".property"))
                 .ok_or("Missing property route in the provider's namespace")?;
             if !matches!(property.kind, crate::service::Type::Integer)
                 || !property.writable
@@ -145,14 +199,7 @@ pub(crate) fn load_properties(
                 return Err("Expected a writable integer property".into());
             }
             // Models remain stale until the first revisioned observation.
-            snapshot.insert(
-                name.clone(),
-                crate::Value::Integer(
-                    property
-                        .min
-                        .unwrap_or_else(|| property.max.unwrap_or(0).min(0)),
-                ),
-            );
+            snapshot.insert(name.clone(), property.placeholder());
             routes.insert(
                 format!("{alias}.{name}"),
                 serde_json::json!({"capability":capability,"route":route}),
@@ -160,10 +207,20 @@ pub(crate) fn load_properties(
         }
         grants.insert(alias, Grant { service, snapshot });
     }
-    let runtime = Runtime::load_bundle(app_id, bundle, grants)?;
-    routes.retain(|model, _| runtime.screen.bindings.contains_key(model));
-    if routes.len() != runtime.screen.bindings.len() || routes.is_empty() {
-        return Err("Expected bound property controls".into());
+    let mut screen = entry_screen(app_id, bundle, &grants)?;
+    // An object's fields are unknown until its first snapshot.
+    screen.stale_snapshots = routes
+        .keys()
+        .filter(|m| !m.contains('.'))
+        .cloned()
+        .collect();
+    let mut runtime = Runtime::from_screen(screen, grants)?;
+    let writable = !runtime.screen.bindings.is_empty();
+    runtime.bind_reads();
+    // Aliases have no dot, unlike the models of writable properties.
+    routes.retain(|model, _| !model.contains('.') || runtime.screen.bindings.contains_key(model));
+    if routes.is_empty() {
+        return Err("Expected a service the screen uses".into());
     }
-    Ok((runtime, Value::Object(routes)))
+    Ok((runtime, Value::Object(routes), writable))
 }

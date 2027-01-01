@@ -63,46 +63,17 @@ export function openPropertyApp({ id, open, host, onState }) {
   async function check() {
     const capabilities = await host.capabilities()
     if (!active) throw new Error('Closed')
-    return sendRuntime(session, { op: 'request_access', id, capabilities }).access
+    try {
+      return sendRuntime(session, { op: 'request_access', id, capabilities }).access
+    } catch (error) {
+      fail()
+      throw error
+    }
   }
   async function call(procedure, payload) {
     await check()
     if (!active) throw new Error('Closed')
     return host.invoke(access.key_exchange, procedure, payload)
-  }
-  function start(bundle, providers) {
-    const routes = propertyRoutes(sendRuntime(session, { op: 'load_bundle', id, bundle, providers }),
-      (_, route, payload) => call(route, payload))
-    function send(command) {
-      if (!active) return
-      try {
-        const response = sendRuntime(session, command)
-        onState(response.properties_ready
-          ? { status: 'ready', tree: response.tree, send } : { status: 'loading' })
-        for (const request of response.properties ?? []) {
-          completeProperty(request, routes).then(reply => reply.result == null ? fail() : send(reply))
-        }
-      } catch {
-        fail()
-      }
-    }
-    function poll() {
-      for (const model of routes.keys()) send({ op: 'poll_property', model })
-    }
-    timer = setInterval(poll, 2000)
-    poll()
-  }
-  async function allow() {
-    if (!active) return
-    onState({ status: 'loading' })
-    try {
-      const providers = await call(access.describe, null)
-      if (!active) return
-      const bundle = await host.manifest()
-      if (active) start(bundle, providers)
-    } catch {
-      fail()
-    }
   }
   async function prepare() {
     onState({ status: 'loading' })
@@ -111,10 +82,41 @@ export function openPropertyApp({ id, open, host, onState }) {
       if (!active) return opened.free()
       session = opened
       access = await check()
-      if (active) onState({ status: 'consent', capability: access.capability, allow })
+      const providers = await call(access.describe, null)
+      const bundle = await host.manifest()
+      if (!active) return
+      const loaded = sendRuntime(session, { op: 'load_bundle', id, bundle, providers })
+      const routes = propertyRoutes(loaded, (_, route, payload) => call(route, payload))
+      // Nothing is read until the user approves.
+      onState({ status: 'consent', capability: access.capability, writable: loaded.writable, allow: () => start(routes) })
     } catch {
       fail()
     }
+  }
+  function start(routes) {
+    if (!active || timer) return
+    let waiting = 0
+    function send(command) {
+      if (!active) return
+      try {
+        const response = sendRuntime(session, command)
+        if (response.properties_ready) waiting = 0
+        onState(response.properties_ready
+          ? { status: 'ready', tree: response.tree, send } : { status: 'loading' })
+        for (const request of response.properties ?? []) {
+          completeProperty(request, routes).then(send)
+        }
+      } catch {
+        fail()
+      }
+    }
+    function poll() {
+      // Short failures recover. After about 30 seconds without a full reading, let the user retry.
+      if (waiting++ === 15) return fail()
+      for (const model of routes.keys()) send({ op: 'poll_property', model })
+    }
+    timer = setInterval(poll, 2000)
+    poll()
   }
   prepare()
   return close

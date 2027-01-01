@@ -62,6 +62,9 @@ struct Screen {
     budget: std::cell::Cell<usize>,
     #[serde(skip)]
     stale_snapshots: BTreeSet<String>,
+    /// Service paths the screen has looked up. Loading walks every template once.
+    #[serde(skip)]
+    reads: std::cell::RefCell<BTreeSet<String>>,
     #[serde(skip)]
     reload_required: bool,
     body: Widget,
@@ -311,6 +314,9 @@ impl Scope<'_> {
         self.screen.spend(16 + path.len())?;
         let mut parts = path.trim().split('.');
         let name = parts.next().unwrap();
+        if self.services.contains_key(name) && !self.screen.reads.borrow().contains(path.trim()) {
+            self.screen.reads.borrow_mut().insert(path.trim().into());
+        }
         let mut value = self
             .locals
             .iter()
@@ -659,14 +665,13 @@ impl Screen {
     }
 
     fn resolve_widgets(&self) -> Result<(Node, Clicks), String> {
-        let resolved = self.walk(false)?;
         if let Some(alias) = self.stale_snapshots.first() {
             return Ok((
                 Node::Text(format!("Waiting for a valid snapshot from {alias}")),
                 Clicks::new(),
             ));
         }
-        Ok(resolved)
+        self.walk(false)
     }
 
     fn walk(&self, validate: bool) -> Result<(Node, Clicks), String> {

@@ -119,11 +119,12 @@ in `uses`. An alias can differ from the provider name.
 A provider with the key exchange `org.example.climate.key.exchange` serves
 its encrypted catalog at `org.example.climate.runtime.describe`. The
 runtime uses only the entry for the approved capability, and only routes
-in that namespace ending in `.property`. The manifest's own key exchange
+in that namespace ending in `.property` or `.snapshot`. The manifest's own key exchange
 is ignored. An enabled capability alone does not establish authorization,
 so ask the user first. Never copy providers from YAML.
 
-The load response includes routes for bound models. Pass that response
+The load response includes routes for the writable properties the screen
+binds or displays. Pass that response
 and an authorized transport callback to `propertyRoutes` in JS or Dart.
 The callback receives the capability, route and payload. Before sending, get a
 fresh capability list and repeat `request_access`. It fails if the app or
@@ -139,6 +140,35 @@ In provider mode each successful response includes `properties_ready`.
 Render the screen only while this is true. A malformed first reply leaves
 the screen unready, as does losing a previously confirmed binding.
 
+`openPropertyApp` in JS and `PropertyApp` in Dart keep the user's approval
+when a request fails, and recover on a later poll. Access ends when
+`request_access` fails, the host closes the app, or about 30 seconds pass
+without a full reading.
+
+## Read-only services
+
+A provider can offer a service without writable properties. Its catalog
+entry has one `snapshot` route in place of `routes`. Properties can be
+integers, Booleans, strings, lists or objects.
+
+```json
+{
+  "capability": "climate",
+  "service": {
+    "id": "org.example.status/1",
+    "properties": {"occupied": {"type": "boolean"}, "rooms": {"type": "list"}}
+  },
+  "snapshot": "org.example.climate.status.snapshot"
+}
+```
+
+The route takes an empty payload and returns every property in one object,
+so values that belong together stay consistent. It appears in the load
+response under the service's alias. Poll that alias with `poll_property`
+like a model. An incomplete or invalid reply leaves the screen unready
+until a later poll succeeds. The load response's `writable` tells whether
+the screen can change anything.
+
 ## Property apps
 
 `openPropertyApp` in JS and `PropertyApp` in Dart run this whole sequence,
@@ -149,10 +179,10 @@ authenticated calls with timeouts (`capabilities`, `manifest` and
 | State | Show |
 | --- | --- |
 | loading | A progress indicator |
-| consent | A prompt naming the capability. Call `allow` once approved |
+| consent | A prompt naming the capability, to read or also change it per `writable`. Call `allow` once approved |
 | ready | `RuntimeTree` with the tree and `send` |
 | failed | A retry action that opens the app again |
 
-Close it when the screen closes or goes to the background. That ends the
+Before approval it only reads the catalog and manifest. Close it when the screen closes or goes to the background. That ends the
 approval, including for calls still in flight. Capabilities are checked
 before every read and write.

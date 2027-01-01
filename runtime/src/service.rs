@@ -38,6 +38,21 @@ pub struct Property {
     pub unit: Option<String>,
 }
 
+impl Property {
+    /// A valid value to render with until the first reading. Hosts keep it hidden.
+    pub(crate) fn placeholder(&self) -> Value {
+        match self.kind {
+            Type::Integer => {
+                Value::Integer(self.min.unwrap_or_else(|| self.max.unwrap_or(0).min(0)))
+            }
+            Type::Boolean => Value::Boolean(false),
+            Type::String => Value::String(String::new()),
+            Type::List => Value::List(Vec::new()),
+            Type::Object => Value::Object(BTreeMap::new()),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Method {

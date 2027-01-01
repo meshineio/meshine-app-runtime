@@ -1,0 +1,75 @@
+{
+  "id": "greenhouse",
+  "capabilities": [
+    {
+      "id": "greenhouse",
+      "enabled": true,
+      "manifest": true,
+      "requires": [
+        "climate"
+      ],
+      "key_exchange": "com.untrusted.key.exchange"
+    },
+    {
+      "id": "climate",
+      "enabled": true,
+      "key_exchange": "org.example.climate.key.exchange"
+    }
+  ],
+  "manifest": {
+    "app": {
+      "id": "greenhouse"
+    },
+    "uses": {
+      "building": "org.example.status/1"
+    },
+    "entry_screen": "main",
+    "screens": {
+      "main": {
+        "id": "main",
+        "body": {
+          "type": "column",
+          "children": [
+            {
+              "type": "text",
+              "if": "building.occupied",
+              "text": "Occupied"
+            },
+            {
+              "type": "text",
+              "for": "room in building.rooms",
+              "key": "room.name",
+              "text": "{{ room.name }}: {{ room.degrees }}"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "catalog": [
+    {
+      "capability": "climate",
+      "service": {
+        "id": "org.example.status/1",
+        "properties": {
+          "occupied": {
+            "type": "boolean"
+          },
+          "rooms": {
+            "type": "list"
+          }
+        }
+      },
+      "snapshot": "org.example.climate.status.snapshot"
+    }
+  ],
+  "sample": {
+    "occupied": true,
+    "rooms": [
+      {
+        "name": "Lab",
+        "degrees": 21
+      }
+    ]
+  }
+}
