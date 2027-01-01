@@ -18,5 +18,6 @@ npm exec --offline -- vitest run integration/runtime.spec.ts
 cd ../runtime
 cargo build --locked
 export MESHINE_RUNTIME="$PWD/target/debug/libmeshine_runtime.so"
+(cd "$daemon" && go test -count=1 -overlay="$BUNDLES/overlay.json" ./internal/userd -run '^TestLiveResourceMonitor$')
 cd ../packages/renderer-dart
 flutter test --no-pub --reporter expanded integration/meshine_test.dart

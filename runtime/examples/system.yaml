@@ -1,0 +1,17 @@
+body:
+  type: column
+  children:
+    - type: text
+      if: system.stale
+      text: Resource Monitor unavailable
+    - type: text
+      if: system.online
+      text: "Processes: {{ system.processCount }}"
+    - type: column
+      for: process in system.processes
+      key: process.pid
+      children:
+        - type: text
+          text: "{{ process.name }} · PID {{ process.pid }}"
+        - type: text
+          text: "{{ process.memoryMiB }} MiB"

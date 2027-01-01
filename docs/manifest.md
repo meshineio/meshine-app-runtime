@@ -108,3 +108,53 @@ all three states. The count disappears while access is unavailable.
 The test removes the temporary samples and traces on exit. It exercises
 discrete reads and permission changes. Continuous subscriptions and
 network reconnection remain outside this pilot.
+
+### Live Resource Monitor adapter
+
+The [system screen](../runtime/examples/system.yaml) uses the read-only
+[system service](../runtime/examples/system.service.yaml). This is a separate
+grant from the count-only pilot because it discloses process names and PIDs.
+The host decides which app may see them. The [web adapter](../web/src/resourceMonitor.ts)
+and [Dart adapter](../packages/renderer-dart/lib/resource_monitor.dart)
+call Meshine's encrypted process list procedure, requesting up to 20 rows
+in descending resident memory order. Each publishes the machine-wide
+process count and a list of PID, name and whole MiB values. Neither exposes
+command lines, executable paths, owners or process controls to the screen.
+
+After authorizing the app, use the current host session to load the bundle.
+For example, the web host can wire its existing encrypted caller as follows.
+
+```ts
+const initial = await loadMeshineApp(host, runtime, appId, {
+  system: resourceMonitorGrant(),
+})
+render(initial.tree)
+const stop = subscribeResourceMonitor(
+  async (procedure, args) => {
+    const session = await sessionCacheStore.acquire(realm)
+    if (!session) throw new Error('Offline')
+    return encryptedCall(session, procedure, args)
+  },
+  command => render(sendRuntime(runtime, command).tree),
+)
+```
+
+In Dart, import `package:app_engine/resource_monitor.dart`. Supply
+`{'system': resourceMonitorGrant()}` to `loadMeshineApp`. Pass the
+authorized encrypted reader and a callback that renders
+`session.send(command)['tree']` to `subscribeResourceMonitor`.
+
+Meshine currently exposes this data through reads. The adapters read
+immediately and wait two seconds after each completion before polling
+again. Failed or malformed reads clear the list. A read that takes ten
+seconds clears the view and its eventual reply is ignored. The host must
+set a finite transport timeout because the next read waits for the previous
+one to settle. Acquire the current authorized connection on each read.
+Call `stop()` before disposing the runtime, switching devices or revoking
+the grant. Drop the old screen and create a new session on a device switch.
+
+The integration script also runs both adapters against a live isolated
+daemon. A Go test host performs encrypted calls over a local Meshine
+session. Each client fetches the registered manifest, polls, observes
+permission loss, then reads again through a replacement connection. The
+test exchanges data through pipes without writing process details to disk.

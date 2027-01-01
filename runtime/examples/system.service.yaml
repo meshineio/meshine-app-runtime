@@ -1,0 +1,6 @@
+id: io.meshine.system/1
+properties:
+  processCount: { type: integer, min: 0 }
+  processes: { type: list }
+  online: { type: boolean }
+  stale: { type: boolean }
