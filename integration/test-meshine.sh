@@ -18,10 +18,6 @@ export MESHINE_RUNTIME="$root/runtime/target/debug/libmeshine_runtime.so"
 (cd bindings/dart && dart test)
 (cd renderers/flutter && flutter test --no-pub --reporter expanded integration/meshine_test.dart integration/tree_test.dart)
 
-# The live adapters belong to the client repositories.
-if [ "${1:-}" = --live ]; then
-  export MESHINE_WEB_DIR="${MESHINE_WEB_DIR:-$root/../meshine-web}"
-  export MESHINE_MOBILE_DIR="${MESHINE_MOBILE_DIR:-$root/../meshine-mobile}"
-  (cd "$MESHINE_WEB_DIR" && npm run runtime:build)
-  (cd "$daemon" && go test -count=1 -overlay="$BUNDLES/overlay.json" ./internal/userd -run '^TestLiveResourceMonitor$')
-fi
+# Run the shared controllers against the daemon's own system service.
+export RUNTIME_ROOT="$root"
+(cd "$daemon" && go test -count=1 -overlay="$BUNDLES/overlay.json" ./internal/userd -run '^TestLiveResourceMonitor$')

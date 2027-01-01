@@ -5,7 +5,17 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(crate) struct Properties(BTreeMap<String, Property>);
+pub(crate) struct Properties {
+    models: BTreeMap<String, Property>,
+    snapshots: BTreeMap<String, Snapshot>,
+}
+
+/// A read-only service, polled by its alias.
+#[derive(Default)]
+struct Snapshot {
+    pending: Option<u64>,
+    ready: bool,
+}
 
 #[derive(Default)]
 struct Property {
@@ -28,11 +38,28 @@ struct State {
 }
 
 impl Properties {
+    pub fn add_snapshot(&mut self, alias: &str) {
+        self.snapshots.insert(alias.into(), Snapshot::default());
+    }
+
+    pub fn snapshots_ready(&self) -> bool {
+        self.snapshots.values().all(|s| s.ready)
+    }
+
     pub fn poll(&mut self, app: &mut Runtime, model: String) -> Result<Option<Value>, String> {
+        if let Some(snapshot) = self.snapshots.get_mut(&model) {
+            if snapshot.pending.is_some() {
+                return Ok(None);
+            }
+            let id = app.next_id;
+            app.next_id += 1;
+            snapshot.pending = Some(id);
+            return Ok(Some(json!({"id":id,"model":model,"payload":null})));
+        }
         if !app.screen.bindings.contains_key(&model) {
             return Err(format!("Unknown model '{model}'"));
         }
-        let property = self.0.entry(model.clone()).or_default();
+        let property = self.models.entry(model.clone()).or_default();
         if property.pending.is_some() {
             return Ok(None);
         }
@@ -43,7 +70,7 @@ impl Properties {
     }
 
     pub fn write(&mut self, write: &Write) -> Option<Value> {
-        let property = self.0.get_mut(&write.model)?;
+        let property = self.models.get_mut(&write.model)?;
         let epoch = property.epoch.as_ref()?;
         // A write supersedes a poll that was still in flight.
         property.pending = Some(Request::Write(write.id));
@@ -53,11 +80,29 @@ impl Properties {
     }
 
     pub fn disconnect(&mut self, model: &str) {
-        self.0.remove(model);
+        self.models.remove(model);
     }
 
     pub fn finish(&mut self, app: &mut Runtime, id: u64, result: Value) -> Result<Node, String> {
-        let Some((model, property)) = self.0.iter_mut().find(
+        if let Some((alias, snapshot)) = self
+            .snapshots
+            .iter_mut()
+            .find(|(_, s)| s.pending == Some(id))
+        {
+            snapshot.pending = None;
+            let values = serde_json::from_value(result).ok().filter(|values| {
+                app.screen
+                    .services
+                    .get(alias)
+                    .is_some_and(|service| service.check_snapshot(values).is_ok())
+            });
+            snapshot.ready = values.is_some();
+            return match values {
+                Some(values) => app.apply_snapshot(alias, Ok(values)),
+                None => app.render(),
+            };
+        }
+        let Some((model, property)) = self.models.iter_mut().find(
             |(_, p)| matches!(p.pending, Some(Request::Read(n) | Request::Write(n)) if n == id),
         ) else {
             return app.render();

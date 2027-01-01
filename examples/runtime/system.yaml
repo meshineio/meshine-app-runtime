@@ -2,10 +2,6 @@ body:
   type: column
   children:
     - type: text
-      if: system.stale
-      text: Resource Monitor unavailable
-    - type: text
-      if: system.online
       text: "Processes: {{ system.processCount }}"
     - type: column
       for: process in system.processes

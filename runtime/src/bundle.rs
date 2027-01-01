@@ -82,7 +82,11 @@ impl Runtime {
 pub(crate) struct Provider {
     capability: String,
     service: crate::Service,
+    /// Writable properties each have their own revisioned route.
+    #[serde(default)]
     routes: BTreeMap<String, String>,
+    /// A read-only service returns all its properties from this route.
+    snapshot: Option<String>,
 }
 
 pub(crate) fn load_properties(
@@ -120,6 +124,7 @@ pub(crate) fn load_properties(
             capability,
             service,
             routes: endpoints,
+            snapshot: source,
         } = catalog.remove(&id).ok_or("Missing approved provider")?;
         if alias.len() > 256
             || capability.len() > 256
@@ -127,15 +132,36 @@ pub(crate) fn load_properties(
             || routes.len() + service.properties.len() > 256
             || !service.methods.is_empty()
             || !service.events.is_empty()
-            || endpoints.len() != service.properties.len()
         {
             return Err("Expected a property provider".into());
+        }
+        if let Some(route) = source {
+            if !access.permits(&route, ".snapshot")
+                || !endpoints.is_empty()
+                || service.properties.values().any(|p| p.writable)
+            {
+                return Err("Expected a read-only service in the provider's namespace".into());
+            }
+            let snapshot = service
+                .properties
+                .iter()
+                .map(|(name, property)| (name.clone(), property.placeholder()))
+                .collect();
+            routes.insert(
+                alias.clone(),
+                serde_json::json!({"capability":capability,"route":route}),
+            );
+            grants.insert(alias, Grant { service, snapshot });
+            continue;
+        }
+        if endpoints.len() != service.properties.len() {
+            return Err("Expected a route for each property".into());
         }
         let mut snapshot = BTreeMap::new();
         for (name, property) in &service.properties {
             let route = endpoints
                 .get(name)
-                .filter(|route| access.permits(route))
+                .filter(|route| access.permits(route, ".property"))
                 .ok_or("Missing property route in the provider's namespace")?;
             if !matches!(property.kind, crate::service::Type::Integer)
                 || !property.writable
@@ -145,14 +171,7 @@ pub(crate) fn load_properties(
                 return Err("Expected a writable integer property".into());
             }
             // Models remain stale until the first revisioned observation.
-            snapshot.insert(
-                name.clone(),
-                crate::Value::Integer(
-                    property
-                        .min
-                        .unwrap_or_else(|| property.max.unwrap_or(0).min(0)),
-                ),
-            );
+            snapshot.insert(name.clone(), property.placeholder());
             routes.insert(
                 format!("{alias}.{name}"),
                 serde_json::json!({"capability":capability,"route":route}),
@@ -161,9 +180,10 @@ pub(crate) fn load_properties(
         grants.insert(alias, Grant { service, snapshot });
     }
     let runtime = Runtime::load_bundle(app_id, bundle, grants)?;
-    routes.retain(|model, _| runtime.screen.bindings.contains_key(model));
-    if routes.len() != runtime.screen.bindings.len() || routes.is_empty() {
-        return Err("Expected bound property controls".into());
+    // Aliases have no dot, unlike the models bound to writable properties.
+    routes.retain(|model, _| !model.contains('.') || runtime.screen.bindings.contains_key(model));
+    if routes.is_empty() {
+        return Err("Expected a service the screen uses".into());
     }
     Ok((runtime, Value::Object(routes)))
 }

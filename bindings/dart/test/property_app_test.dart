@@ -7,8 +7,13 @@ import 'package:meshine_runtime/runtime_session.dart';
 import 'package:test/test.dart';
 
 class _Run {
-  final Map<String, dynamic> fixture = jsonDecode(File('../../integration/properties/app.json').readAsStringSync());
-  Map<String, dynamic> sample = {'epoch': 'a', 'revision': 1, 'value': 20};
+  _Run([this.name = 'app']);
+
+  final String name;
+  late final Map<String, dynamic> fixture = jsonDecode(
+    File('../../integration/properties/$name.json').readAsStringSync(),
+  );
+  late Map<String, dynamic> sample = fixture['sample'] ?? {'epoch': 'a', 'revision': 1, 'value': 20};
   PropertyAppState? state;
   int reads = 0;
   int writes = 0;
@@ -21,7 +26,7 @@ class _Run {
       invoke: (keyExchange, procedure, payload) async {
         expect(keyExchange, 'org.example.climate.key.exchange');
         if (procedure == 'org.example.climate.runtime.describe') return fixture['catalog'];
-        expect(procedure, 'org.example.climate.target.property');
+        expect(procedure, 'org.example.climate.${name == 'status' ? 'status.snapshot' : 'target.property'}');
         if (payload is Map) {
           writes++;
           sample = {'epoch': 'a', 'revision': sample['revision'] + 1, 'value': payload['value']};
@@ -39,6 +44,7 @@ class _Run {
     await pumpEventQueue();
     final consent = state as PropertyConsent;
     expect(consent.capability, 'climate');
+    expect(consent.writable, name == 'app');
     expect(reads, 0);
     consent.allow();
     await pumpEventQueue();
@@ -76,5 +82,12 @@ void main() {
     early.app.close();
     await pumpEventQueue();
     expect(early.state, isA<PropertyLoading>());
+  });
+
+  test('a read-only service shows its snapshot', () async {
+    final run = _Run('status');
+    final ready = await run.open();
+    expect(ready.tree['Column'][1]['Keyed']['child']['Text'], 'Lab: 21');
+    run.app.close();
   });
 }

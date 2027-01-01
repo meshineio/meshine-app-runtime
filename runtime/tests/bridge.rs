@@ -218,3 +218,55 @@ fn only_approved_providers_supply_routes() {
         assert!(send(&mut s, changed)["error"].is_string(), "{field}");
     }
 }
+
+#[test]
+fn read_only_services_poll_one_snapshot() {
+    let mut s = Session::new();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/status.json")).unwrap();
+    send(
+        &mut s,
+        json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
+    );
+    let load = |provider: Value| json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[provider]});
+    let provider = &fixture["catalog"][0];
+    let mut outside = provider.clone();
+    outside["snapshot"] = json!("org.other.status.snapshot");
+    let mut write = provider.clone();
+    write["snapshot"] = json!("org.example.climate.target.property");
+    let mut writable = provider.clone();
+    writable["service"]["properties"]["rooms"]["writable"] = json!(true);
+    for provider in [outside, write, writable] {
+        assert!(send(&mut s, load(provider))["error"].is_string());
+    }
+    let loaded = send(&mut s, load(provider.clone()));
+    assert_eq!(loaded["writable"], false);
+    assert_eq!(loaded["properties_ready"], false);
+    assert_eq!(
+        loaded["routes"]["building"]["route"],
+        "org.example.climate.status.snapshot"
+    );
+    let poll = json!({"op":"poll_property","model":"building"});
+    let finish =
+        |id: &Value, result: Value| json!({"op":"finish_property","id":id,"result":result});
+    let first = send(&mut s, poll.clone());
+    assert!(send(&mut s, poll.clone()).get("properties").is_none());
+    let first = &first["properties"][0]["id"];
+    let partial = send(&mut s, finish(first, json!({"occupied":true})));
+    assert_eq!(partial["properties_ready"], false);
+
+    let next = send(&mut s, poll.clone());
+    let next = &next["properties"][0]["id"];
+    let late = send(&mut s, finish(first, fixture["sample"].clone()));
+    assert_eq!(late["properties_ready"], false);
+    let ready = send(&mut s, finish(next, fixture["sample"].clone()));
+    assert_eq!(ready["properties_ready"], true);
+    assert_eq!(
+        ready["tree"]["Column"][1]["Keyed"]["child"]["Text"],
+        "Lab: 21"
+    );
+
+    let lost = send(&mut s, poll);
+    let lost = send(&mut s, finish(&lost["properties"][0]["id"], Value::Null));
+    assert_eq!(lost["properties_ready"], false);
+}

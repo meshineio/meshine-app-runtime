@@ -59,10 +59,9 @@ Meshine resolves the file list into a map keyed by screen ID before
 returning the enabled app. The registration envelope stays outside the
 screen language.
 
-The web and mobile clients provide `loadMeshineApp`. Use it with an authenticated
-host connection, a new runtime session, the selected app ID and host
-grants. The adapters call `com.deskconn.manifest.get`. They pass the
-resolved JSON to `load_bundle`. Reserve `load` for trusted local YAML.
+The web and mobile clients open any manifest that has `uses` with the shared
+[property app](bridges.md#property-apps) controller. It fetches the resolved
+JSON and passes it to `load_bundle`. Reserve `load` for trusted local YAML.
 
 The host must authenticate the source and approve each grant for this
 device and app. Only include permitted members in the service description.
@@ -109,55 +108,26 @@ The test removes the temporary samples and traces on exit. It exercises
 discrete reads and permission changes. Continuous subscriptions and
 network reconnection remain outside this pilot.
 
-### Live Resource Monitor adapter
+### Live system service
 
 The [system screen](../examples/runtime/system.yaml) uses the read-only
-[system service](../examples/runtime/system.service.yaml). This is a separate
-grant from the count-only pilot because it discloses process names and PIDs.
-The host decides which app may see them. The adapters in
-`meshine-web/src/services/resourceMonitor.ts` and
-`meshine-mobile/lib/core/runtime/resource_monitor.dart`
-call Meshine's encrypted process list procedure, requesting up to 20 rows
-in descending resident memory order. Each publishes the machine-wide
-process count and a list of PID, name and whole MiB values. Neither exposes
-command lines, executable paths, owners or process controls to the screen.
+[system service](../examples/runtime/system.service.yaml), which Meshine's
+daemon provides while Resource Monitor is enabled. It returns the
+machine-wide process count and the 20 processes using the most resident
+memory, as a PID, name and whole MiB value. The daemon leaves out command
+lines, executable paths, owners and process controls. Register the screen
+with this `app.yaml`.
 
-After authorizing the app, use the current host session to load the bundle.
-For example, the web host can wire its existing encrypted caller as follows.
-
-```ts
-const initial = await loadMeshineApp(host, runtime, appId, {
-  system: resourceMonitorGrant(),
-})
-render(initial.tree)
-const stop = subscribeResourceMonitor(
-  async (procedure, args) => {
-    const session = await sessionCacheStore.acquire(realm)
-    if (!session) throw new Error('Offline')
-    return encryptedCall(session, procedure, args)
-  },
-  command => render(sendRuntime(runtime, command).tree),
-)
+```yaml
+app: { id: processes, name: Processes }
+api: { key_exchange: com.deskconn.key.exchange }
+requires: [resource-monitor]
+uses: { system: io.meshine.system/1 }
+entry_screen: main
+screens: [main.yaml]
 ```
 
-In Dart, import `package:deskconn_mobile_app/core/runtime/resource_monitor.dart`. Supply
-`{'system': resourceMonitorGrant()}` to `loadMeshineApp`. Pass the
-authorized encrypted reader and a callback that renders
-`session.send(command)['tree']` to `subscribeResourceMonitor`.
-
-Meshine currently exposes this data through reads. The adapters read
-immediately and wait two seconds after each completion before polling
-again. Failed or malformed reads clear the list. A read that takes ten
-seconds clears the view and its eventual reply is ignored. The host must
-set a finite transport timeout because the next read waits for the previous
-one to settle. Acquire the current authorized connection on each read.
-Call `stop()` before disposing the runtime, switching devices or revoking
-the grant. Drop the old screen and create a new session on a device switch.
-
-To include both live adapters, run `./integration/test-meshine.sh --live`
-after installing dependencies in the pilot checkouts of `../meshine-web`
-and `../meshine-mobile`. Override those paths with `MESHINE_WEB_DIR` and
-`MESHINE_MOBILE_DIR` if needed. The daemon runs in isolation. A Go test host performs encrypted calls over a local Meshine
-session. Each client fetches the registered manifest, polls, observes
-permission loss, then reads again through a replacement connection. The
-test exchanges data through pipes without writing process details to disk.
+`./integration/test-meshine.sh` also runs the JS and Dart controllers
+against this service in the isolated daemon. Each approves the app, shows
+real process data, then loses access when Resource Monitor is disabled.
+Process details pass through pipes and are never written to disk.

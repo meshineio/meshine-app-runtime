@@ -24,9 +24,12 @@ final class PropertyFailed extends PropertyAppState {
 }
 
 final class PropertyConsent extends PropertyAppState {
-  const PropertyConsent(this.capability, this.allow);
+  const PropertyConsent(this.capability, this.allow, {required this.writable});
 
   final String capability;
+
+  /// Whether the app can change values or only read them.
+  final bool writable;
   final void Function() allow;
 }
 
@@ -85,32 +88,21 @@ final class PropertyApp {
     try {
       _session = open();
       final access = await _check();
-      if (!_active) return;
       _keyExchange = access['key_exchange'];
-      onState(PropertyConsent(access['capability'], () => unawaited(_allow(access['describe']))));
-    } catch (_) {
-      _fail();
-    }
-  }
-
-  Future<void> _allow(String describe) async {
-    if (!_active) return;
-    onState(const PropertyLoading());
-    try {
-      final providers = await _call(describe, null);
-      if (!_active) return;
+      final providers = await _call(access['describe'], null);
       final bundle = await host.manifest();
-      if (_active) _start(bundle, providers);
+      if (!_active) return;
+      final loaded = _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers});
+      final routes = propertyRoutes(loaded, (_, route, payload) => _call(route, payload));
+      // Nothing is read until the user approves.
+      onState(PropertyConsent(access['capability'], () => _start(routes), writable: loaded['writable']));
     } catch (_) {
       _fail();
     }
   }
 
-  void _start(Object? bundle, Object? providers) {
-    final routes = propertyRoutes(
-      _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers}),
-      (_, route, payload) => _call(route, payload),
-    );
+  void _start(Map<String, Future<Object?> Function(Map<String, dynamic>?)> routes) {
+    if (!_active || _timer != null) return;
     void send(Map<String, dynamic> command) {
       if (!_active) return;
       try {

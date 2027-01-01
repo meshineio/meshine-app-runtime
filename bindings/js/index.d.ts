@@ -16,7 +16,7 @@ export function propertyRoutes(
 
 export type PropertyAppState =
   | { status: 'loading' | 'failed' }
-  | { status: 'consent'; capability: string; allow: () => void }
+  | { status: 'consent'; capability: string; writable: boolean; allow: () => void }
   | { status: 'ready'; tree: any; send: (command: { op: string; [key: string]: unknown }) => void }
 
 /** Supplies authenticated calls to one device. Each must enforce a timeout. */

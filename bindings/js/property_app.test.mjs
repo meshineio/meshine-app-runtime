@@ -9,9 +9,9 @@ initSync({ module: read('./dist/meshine_runtime_bg.wasm') })
 mock.timers.enable({ apis: ['setInterval'] })
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-function run() {
-  const fixture = JSON.parse(read('../../integration/properties/app.json'))
-  const test = { fixture, state: undefined, reads: 0, writes: 0, freed: 0, sample: { epoch: 'a', revision: 1, value: 20 } }
+function run(name = 'app') {
+  const fixture = JSON.parse(read(`../../integration/properties/${name}.json`))
+  const test = { fixture, state: undefined, reads: 0, writes: 0, freed: 0, sample: fixture.sample ?? { epoch: 'a', revision: 1, value: 20 } }
   test.close = openPropertyApp({
     id: fixture.id,
     async open() {
@@ -24,7 +24,7 @@ function run() {
       async invoke(keyExchange, procedure, payload) {
         assert.equal(keyExchange, 'org.example.climate.key.exchange')
         if (procedure === 'org.example.climate.runtime.describe') return fixture.catalog
-        assert.equal(procedure, 'org.example.climate.target.property')
+        assert.equal(procedure, fixture.sample ? 'org.example.climate.status.snapshot' : 'org.example.climate.target.property')
         if (payload) {
           test.writes++
           test.sample = { epoch: 'a', revision: test.sample.revision + 1, value: payload.value }
@@ -43,6 +43,7 @@ const { sample } = app
 app.sample = { epoch: 'a' }
 await settle()
 assert.equal(app.state.capability, 'climate')
+assert.equal(app.state.writable, true)
 assert.equal(app.reads, 0)
 app.state.allow()
 await settle()
@@ -84,3 +85,13 @@ early.close()
 await settle()
 assert.equal(early.state.status, 'loading')
 assert.equal(early.freed, 1)
+
+// A read-only service asks to read and shows its snapshot.
+const status = run('status')
+await settle()
+assert.equal(status.state.writable, false)
+assert.equal(status.reads, 0)
+status.state.allow()
+await settle()
+assert.equal(status.state.tree.Column[1].Keyed.child.Text, 'Lab: 21')
+status.close()
