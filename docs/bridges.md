@@ -31,3 +31,11 @@ try {
   session.free()
 }
 ```
+
+## Vue
+
+Pass the response tree to `<RuntimeTree :tree="tree" @command="send" />`.
+The parent owns the session and passes emitted commands to `session.send`
+as JSON. Replace the tree on success and handle the returned effects.
+Run `npm run test:runtime` in `web/` for the WebAssembly trace and Vue
+integration tests. The existing manifest renderer remains available.
