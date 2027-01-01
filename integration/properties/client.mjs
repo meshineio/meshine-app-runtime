@@ -10,6 +10,10 @@ const replies = createInterface({ input: process.stdin })
 const lines = replies[Symbol.asyncIterator]()
 try {
   const send = command => sendRuntime(session, command)
+  send({ op: 'request_access', id: 'controls', capabilities: [
+    { id: 'controls', enabled: true, manifest: true, requires: ['audio-volume'] },
+    { id: 'audio-volume', enabled: true, key_exchange: 'com.deskconn.remotecontrol.key.exchange' },
+  ] })
   const providers = JSON.parse((await lines.next()).value)
   const initial = send({ ...JSON.parse(readFileSync('integration/properties/load.json')), providers })
   const routes = propertyRoutes(initial, async (capability, route, payload) => {

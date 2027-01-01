@@ -107,22 +107,27 @@ verify the initial read, a successful edit and a competing external change.
 ## Discover slider routes
 
 An authenticated host can pass an approved property catalog as
-`providers` alongside `bundle` in `load_bundle`. Use this instead of
+`providers` alongside `bundle` in `load_bundle`. First send the device's
+capability list as `{"op":"request_access","id":"...","capabilities":[...]}`.
+The response names the required capability, its key exchange and its
+catalog procedure. Use this instead of
 explicit grants for a screen composed of writable integer controls.
 The provider supplies the service ID and schema, its capability ID and
 opaque property routes. The manifest supplies aliases and versioned IDs
 in `uses`. An alias can differ from the provider name.
 
-For Remote Control the host obtains the catalog from the encrypted
-`com.deskconn.remotecontrol.runtime.describe` procedure. Approve only
-entries whose provider identity, capability, service, property permissions
-and routes are trusted for this app and device. An enabled capability
-alone does not establish authorization. Never copy providers from YAML.
+A provider with the key exchange `org.example.climate.key.exchange` serves
+its encrypted catalog at `org.example.climate.runtime.describe`. The
+runtime uses only the entry for the approved capability, and only routes
+in that namespace ending in `.property`. The manifest's own key exchange
+is ignored. An enabled capability alone does not establish authorization,
+so ask the user first. Never copy providers from YAML.
 
 The load response includes routes for bound models. Pass that response
 and an authorized transport callback to `propertyRoutes` in JS or Dart.
-The callback receives the capability, route and payload. Recheck them
-before sending. Poll each model in the returned map. Until its first
+The callback receives the capability, route and payload. Before sending, get a
+fresh capability list and repeat `request_access`. It fails if the app or
+capability was disabled or its provider changed. Poll each model in the returned map. Until its first
 sample arrives, the model is stale and uses a placeholder within its
 declared range. Hide placeholder readings in the host until ready.
 
@@ -133,3 +138,21 @@ test host approves one provider and verifies the target on every call.
 In provider mode each successful response includes `properties_ready`.
 Render the screen only while this is true. A malformed first reply leaves
 the screen unready, as does losing a previously confirmed binding.
+
+## Property apps
+
+`openPropertyApp` in JS and `PropertyApp` in Dart run this whole sequence,
+so a client has no provider-specific code. The client supplies three
+authenticated calls with timeouts (`capabilities`, `manifest` and
+`invoke`), shows the permission prompt and renders each state.
+
+| State | Show |
+| --- | --- |
+| loading | A progress indicator |
+| consent | A prompt naming the capability. Call `allow` once approved |
+| ready | `RuntimeTree` with the tree and `send` |
+| failed | A retry action that opens the app again |
+
+Close it when the screen closes or goes to the background. That ends the
+approval, including for calls still in flight. Capabilities are checked
+before every read and write.

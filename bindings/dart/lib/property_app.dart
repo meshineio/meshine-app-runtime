@@ -1,0 +1,136 @@
+import 'dart:async';
+
+import 'runtime_session.dart';
+
+/// Supplies authenticated calls to one device. Each must enforce a timeout.
+typedef PropertyHost = ({
+  Future<Object?> Function() capabilities,
+  Future<Object?> Function() manifest,
+
+  /// Calls a procedure encrypted with the keys from [keyExchange]. A null payload is empty.
+  Future<Object?> Function(String keyExchange, String procedure, Object? payload) invoke,
+});
+
+sealed class PropertyAppState {
+  const PropertyAppState();
+}
+
+final class PropertyLoading extends PropertyAppState {
+  const PropertyLoading();
+}
+
+final class PropertyFailed extends PropertyAppState {
+  const PropertyFailed();
+}
+
+final class PropertyConsent extends PropertyAppState {
+  const PropertyConsent(this.capability, this.allow);
+
+  final String capability;
+  final void Function() allow;
+}
+
+final class PropertyReady extends PropertyAppState {
+  const PropertyReady(this.tree, this.send);
+
+  final Map<String, dynamic> tree;
+  final void Function(Map<String, dynamic>) send;
+}
+
+/// Runs one property app until it fails or the host closes it. Access lasts that long.
+final class PropertyApp {
+  PropertyApp({required this.id, required RuntimeSession Function() open, required this.host, required this.onState}) {
+    unawaited(_prepare(open));
+  }
+
+  final String id;
+  final PropertyHost host;
+
+  /// Called with each state. The first call can happen before the constructor returns.
+  final void Function(PropertyAppState) onState;
+
+  RuntimeSession? _session;
+  late String _keyExchange;
+  Timer? _timer;
+  bool _active = true;
+
+  /// Ends access and frees the session.
+  void close() {
+    _active = false;
+    _timer?.cancel();
+    _session?.dispose();
+    _session = null;
+  }
+
+  void _fail() {
+    if (!_active) return;
+    close();
+    onState(const PropertyFailed());
+  }
+
+  Future<Map<String, dynamic>> _check() async {
+    final capabilities = await host.capabilities();
+    if (!_active) throw StateError('Closed');
+    return _session!.send({'op': 'request_access', 'id': id, 'capabilities': capabilities})['access'];
+  }
+
+  Future<Object?> _call(String procedure, Object? payload) async {
+    await _check();
+    if (!_active) throw StateError('Closed');
+    return host.invoke(_keyExchange, procedure, payload);
+  }
+
+  Future<void> _prepare(RuntimeSession Function() open) async {
+    onState(const PropertyLoading());
+    try {
+      _session = open();
+      final access = await _check();
+      if (!_active) return;
+      _keyExchange = access['key_exchange'];
+      onState(PropertyConsent(access['capability'], () => unawaited(_allow(access['describe']))));
+    } catch (_) {
+      _fail();
+    }
+  }
+
+  Future<void> _allow(String describe) async {
+    if (!_active) return;
+    onState(const PropertyLoading());
+    try {
+      final providers = await _call(describe, null);
+      if (!_active) return;
+      final bundle = await host.manifest();
+      if (_active) _start(bundle, providers);
+    } catch (_) {
+      _fail();
+    }
+  }
+
+  void _start(Object? bundle, Object? providers) {
+    final routes = propertyRoutes(
+      _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers}),
+      (_, route, payload) => _call(route, payload),
+    );
+    void send(Map<String, dynamic> command) {
+      if (!_active) return;
+      try {
+        final response = _session!.send(command);
+        onState(response['properties_ready'] == true ? PropertyReady(response['tree'], send) : const PropertyLoading());
+        for (final request in response['properties'] ?? const []) {
+          completeProperty(request, routes).then((reply) => reply['result'] == null ? _fail() : send(reply));
+        }
+      } catch (_) {
+        _fail();
+      }
+    }
+
+    void poll() {
+      for (final model in routes.keys) {
+        send({'op': 'poll_property', 'model': model});
+      }
+    }
+
+    _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
+    poll();
+  }
+}

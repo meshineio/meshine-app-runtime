@@ -1,0 +1,24 @@
+{
+  "id": "greenhouse",
+  "capabilities": [
+    {"id": "greenhouse", "enabled": true, "manifest": true, "requires": ["climate"], "key_exchange": "com.untrusted.key.exchange"},
+    {"id": "climate", "enabled": true, "key_exchange": "org.example.climate.key.exchange"}
+  ],
+  "manifest": {
+    "app": {"id": "greenhouse"},
+    "uses": {"room": "org.example.climate/1"},
+    "entry_screen": "main",
+    "screens": {"main": {"id": "main", "body": {"type": "slider", "model": "room.target", "min": 10, "max": 30}}}
+  },
+  "catalog": [
+    {"capability": "fans", "service": {"id": "org.example.fans/2"}, "stream": true},
+    {
+      "capability": "climate",
+      "service": {
+        "id": "org.example.climate/1",
+        "properties": {"target": {"type": "integer", "writable": true, "min": 10, "max": 30}}
+      },
+      "routes": {"target": "org.example.climate.target.property"}
+    }
+  ]
+}

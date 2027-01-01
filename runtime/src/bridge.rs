@@ -7,10 +7,15 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    /// Resolve the app's provider, or confirm that the approved one is unchanged.
+    RequestAccess {
+        id: String,
+        capabilities: serde_json::Value,
+    },
     LoadBundle {
         id: String,
         bundle: serde_json::Value,
-        providers: Option<Vec<crate::bundle::Provider>>,
+        providers: Option<Vec<serde_json::Value>>,
         #[serde(default)]
         grants: BTreeMap<String, Grant>,
     },
@@ -73,6 +78,7 @@ use wasm_bindgen::prelude::*;
 pub struct Session {
     runtime: Option<Runtime>,
     properties: crate::property::Properties,
+    access: Option<crate::access::Access>,
     provider_mode: bool,
 }
 
@@ -103,6 +109,15 @@ impl Session {
 
 impl Session {
     fn execute(&mut self, cmd: Command) -> Result<String, String> {
+        if let Command::RequestAccess { id, capabilities } = &cmd {
+            let access = crate::access::Access::resolve(id, capabilities)?;
+            if self.access.as_ref().is_some_and(|a| a != &access) {
+                return Err("The provider changed".into());
+            }
+            let response = json!({"access":access}).to_string();
+            self.access = Some(access);
+            return Ok(response);
+        }
         let mut routes = None;
         let cmd = if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
             if self.runtime.is_some() {
@@ -125,7 +140,9 @@ impl Session {
                     if !grants.is_empty() {
                         return Err("Choose providers or explicit grants".into());
                     }
-                    let (runtime, models) = crate::bundle::load_properties(&id, bundle, providers)?;
+                    let access = self.access.as_ref().ok_or("Request access first")?;
+                    let (runtime, models) =
+                        crate::bundle::load_properties(&id, bundle, providers, access)?;
                     self.provider_mode = true;
                     routes = Some(models);
                     runtime
@@ -145,7 +162,9 @@ impl Session {
                 Ok(tree)
             }
             Command::FinishProperty { id, result } => self.properties.finish(app, id, result),
-            Command::Load { .. } | Command::LoadBundle { .. } => unreachable!(),
+            Command::RequestAccess { .. } | Command::Load { .. } | Command::LoadBundle { .. } => {
+                unreachable!()
+            }
             Command::Render => app.render(),
             Command::Click { id } => app.dispatch(&id, "click"),
             Command::Update { name, value } => app.update(&name, value),

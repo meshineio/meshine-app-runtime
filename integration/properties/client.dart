@@ -8,6 +8,19 @@ Future<void> main() async {
   final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
   try {
     final load = jsonDecode(File('integration/properties/load.json').readAsStringSync());
+    session.send({
+      'op': 'request_access',
+      'id': 'controls',
+      'capabilities': [
+        {
+          'id': 'controls',
+          'enabled': true,
+          'manifest': true,
+          'requires': ['audio-volume'],
+        },
+        {'id': 'audio-volume', 'enabled': true, 'key_exchange': 'com.deskconn.remotecontrol.key.exchange'},
+      ],
+    });
     load['providers'] = jsonDecode(stdin.readLineSync()!);
     final routes = propertyRoutes(session.send(load), (capability, route, payload) async {
       stdout.writeln(jsonEncode({'capability': capability, 'route': route, 'payload': payload}));

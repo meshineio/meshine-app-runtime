@@ -88,7 +88,8 @@ pub(crate) struct Provider {
 pub(crate) fn load_properties(
     app_id: &str,
     bundle: Value,
-    providers: Vec<Provider>,
+    providers: Vec<Value>,
+    access: &crate::access::Access,
 ) -> Result<(Runtime, Value), String> {
     let uses: BTreeMap<String, String> = serde_json::from_value(
         bundle
@@ -98,7 +99,13 @@ pub(crate) fn load_properties(
     )
     .map_err(|_| "Invalid service requests")?;
     let mut catalog = BTreeMap::new();
+    // Other entries may use shapes this version can't read.
     for provider in providers {
+        if provider["capability"] != access.capability.as_str() {
+            continue;
+        }
+        let provider: Provider =
+            serde_json::from_value(provider).map_err(|_| "Invalid service provider")?;
         if catalog
             .insert(provider.service.id.clone(), provider)
             .is_some()
@@ -116,7 +123,6 @@ pub(crate) fn load_properties(
         } = catalog.remove(&id).ok_or("Missing approved provider")?;
         if alias.len() > 256
             || capability.len() > 256
-            || capability.is_empty()
             || service.properties.is_empty()
             || routes.len() + service.properties.len() > 256
             || !service.methods.is_empty()
@@ -129,8 +135,8 @@ pub(crate) fn load_properties(
         for (name, property) in &service.properties {
             let route = endpoints
                 .get(name)
-                .filter(|s| !s.is_empty())
-                .ok_or("Missing property route")?;
+                .filter(|route| access.permits(route))
+                .ok_or("Missing property route in the provider's namespace")?;
             if !matches!(property.kind, crate::service::Type::Integer)
                 || !property.writable
                 || name.is_empty()

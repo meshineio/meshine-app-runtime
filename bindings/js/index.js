@@ -41,3 +41,81 @@ export function propertyRoutes(response, invoke) {
   return new Map(Object.entries(response.routes).map(([model, { capability, route }]) =>
     [model, payload => invoke(capability, route, payload)]))
 }
+
+// Run one property app until it fails or the host closes it. Access lasts that long.
+export function openPropertyApp({ id, open, host, onState }) {
+  let session
+  let access
+  let timer
+  let active = true
+
+  function close() {
+    active = false
+    clearInterval(timer)
+    session?.free()
+    session = undefined
+  }
+  function fail() {
+    if (!active) return
+    close()
+    onState({ status: 'failed' })
+  }
+  async function check() {
+    const capabilities = await host.capabilities()
+    if (!active) throw new Error('Closed')
+    return sendRuntime(session, { op: 'request_access', id, capabilities }).access
+  }
+  async function call(procedure, payload) {
+    await check()
+    if (!active) throw new Error('Closed')
+    return host.invoke(access.key_exchange, procedure, payload)
+  }
+  function start(bundle, providers) {
+    const routes = propertyRoutes(sendRuntime(session, { op: 'load_bundle', id, bundle, providers }),
+      (_, route, payload) => call(route, payload))
+    function send(command) {
+      if (!active) return
+      try {
+        const response = sendRuntime(session, command)
+        onState(response.properties_ready
+          ? { status: 'ready', tree: response.tree, send } : { status: 'loading' })
+        for (const request of response.properties ?? []) {
+          completeProperty(request, routes).then(reply => reply.result == null ? fail() : send(reply))
+        }
+      } catch {
+        fail()
+      }
+    }
+    function poll() {
+      for (const model of routes.keys()) send({ op: 'poll_property', model })
+    }
+    timer = setInterval(poll, 2000)
+    poll()
+  }
+  async function allow() {
+    if (!active) return
+    onState({ status: 'loading' })
+    try {
+      const providers = await call(access.describe, null)
+      if (!active) return
+      const bundle = await host.manifest()
+      if (active) start(bundle, providers)
+    } catch {
+      fail()
+    }
+  }
+  async function prepare() {
+    onState({ status: 'loading' })
+    try {
+      const opened = await open()
+      if (!active) return opened.free()
+      session = opened
+      access = await check()
+      if (active) onState({ status: 'consent', capability: access.capability, allow })
+    } catch {
+      fail()
+    }
+  }
+  prepare()
+  return close
+}
