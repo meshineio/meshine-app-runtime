@@ -1,8 +1,27 @@
-//! Synchronous counter prototype for trusted local screens.
+//! Synchronous runtime prototype for trusted local screens.
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-type State = BTreeMap<String, i64>;
+type State = BTreeMap<String, Value>;
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(untagged)]
+enum Value {
+    Integer(i64),
+    Boolean(bool),
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ButtonBindings {
+    disabled: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgressBindings {
+    value: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +43,12 @@ enum Widget {
     Button {
         id: String,
         text: String,
+        #[serde(default)]
+        bind: ButtonBindings,
         on: Events,
+    },
+    Progress {
+        bind: ProgressBindings,
     },
 }
 
@@ -38,12 +62,20 @@ struct Events {
 pub enum Node {
     Column(Vec<Node>),
     Text(String),
-    Button { id: String, text: String },
+    Button {
+        id: String,
+        text: String,
+        disabled: bool,
+    },
+    Progress {
+        value: i64,
+    },
 }
 
 struct Increment {
     target: String,
     amount: String,
+    disabled: Option<String>,
 }
 
 pub struct Runtime {
@@ -51,12 +83,40 @@ pub struct Runtime {
     clicks: BTreeMap<String, Increment>,
 }
 
-fn value(state: &State, expr: &str) -> Result<i64, String> {
+fn scalar(state: &State, expr: &str) -> Result<Value, String> {
+    let expr = expr.trim();
     state
         .get(expr)
         .copied()
-        .or_else(|| expr.parse().ok())
-        .ok_or_else(|| format!("Unknown integer expression '{expr}'"))
+        .or_else(|| expr.parse().ok().map(Value::Integer))
+        .or_else(|| expr.parse().ok().map(Value::Boolean))
+        .ok_or_else(|| format!("Unknown expression '{expr}'"))
+}
+
+fn integer(state: &State, expr: &str) -> Result<i64, String> {
+    match scalar(state, expr)? {
+        Value::Integer(n) => Ok(n),
+        _ => Err(format!("Expected an integer for '{expr}'")),
+    }
+}
+
+fn evaluate(state: &State, expr: &str) -> Result<Value, String> {
+    if let Some((left, right)) = expr.split_once(">=") {
+        return Ok(Value::Boolean(
+            integer(state, left)? >= integer(state, right)?,
+        ));
+    }
+    scalar(state, expr)
+}
+
+fn disabled(state: &State, binding: Option<&str>) -> Result<bool, String> {
+    let Some(expr) = binding else {
+        return Ok(false);
+    };
+    match evaluate(state, expr)? {
+        Value::Boolean(b) => Ok(b),
+        _ => Err(format!("Expected a Boolean for disabled, got '{expr}'")),
+    }
 }
 
 fn interpolate(mut input: &str, state: &State) -> Result<String, String> {
@@ -64,7 +124,10 @@ fn interpolate(mut input: &str, state: &State) -> Result<String, String> {
     while let Some((prefix, rest)) = input.split_once("{{") {
         output.push_str(prefix);
         let (expr, tail) = rest.split_once("}}").ok_or("Unclosed interpolation")?;
-        output.push_str(&value(state, expr.trim())?.to_string());
+        match evaluate(state, expr)? {
+            Value::Integer(n) => output.push_str(&n.to_string()),
+            Value::Boolean(b) => output.push_str(if b { "true" } else { "false" }),
+        }
         input = tail;
     }
     output.push_str(input);
@@ -81,7 +144,11 @@ impl Widget {
                     .collect::<Result<_, _>>()?,
             ),
             Self::Text { text } => Node::Text(interpolate(text, state)?),
-            Self::Button { id, text, .. } => Node::Button {
+            Self::Progress { bind } => Node::Progress {
+                value: integer(state, &bind.value)?,
+            },
+            Self::Button { id, text, bind, .. } => Node::Button {
+                disabled: disabled(state, bind.disabled.as_deref())?,
                 id: id.clone(),
                 text: interpolate(text, state)?,
             },
@@ -99,8 +166,8 @@ impl Widget {
                     child.register(state, clicks)?;
                 }
             }
-            Self::Text { .. } => (),
-            Self::Button { id, on, .. } => {
+            Self::Text { .. } | Self::Progress { .. } => (),
+            Self::Button { id, on, bind, .. } => {
                 if id.trim().is_empty() || clicks.contains_key(id) {
                     return Err(format!("Empty or duplicate button ID '{id}'"));
                 }
@@ -112,12 +179,14 @@ impl Widget {
                 if !state.contains_key(target) {
                     return Err(format!("Unknown state '{target}'"));
                 }
-                value(state, amount)?;
+                integer(state, target)?;
+                integer(state, amount)?;
                 clicks.insert(
                     id.clone(),
                     Increment {
                         target: target.into(),
                         amount: amount.into(),
+                        disabled: bind.disabled.clone(),
                     },
                 );
             }
@@ -148,8 +217,13 @@ impl Runtime {
             .get(id)
             .ok_or_else(|| format!("Unknown button '{id}'"))?;
         let state = &mut self.screen.state;
-        let amount = value(state, &action.amount)?;
-        let current = state.get_mut(&action.target).ok_or("Missing state")?;
+        if disabled(state, action.disabled.as_deref())? {
+            return Err(format!("Button '{id}' is disabled"));
+        }
+        let amount = integer(state, &action.amount)?;
+        let Some(Value::Integer(current)) = state.get_mut(&action.target) else {
+            return Err(format!("Expected integer state '{}'", action.target));
+        };
         *current = current.checked_add(amount).ok_or("Integer overflow")?;
         self.render()
     }
