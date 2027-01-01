@@ -1,0 +1,8 @@
+id: io.meshine.files/1
+properties:
+  directory: { type: string }
+  entries: { type: list }
+methods:
+  open: { args: [string] }
+events:
+  changed: string

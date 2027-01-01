@@ -1,0 +1,12 @@
+body:
+  type: column
+  children:
+    - type: text
+      text: "{{ files.directory }}"
+    - type: button
+      for: file in files.entries
+      key: file.path
+      id: open
+      text: "{{ file.name }}"
+      on:
+        click: files.open(file.path)
