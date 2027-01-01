@@ -1,5 +1,8 @@
 //! Synchronous runtime prototype for trusted local screens.
+mod model;
 pub mod service;
+use model::Binding;
+pub use model::{Status, Write};
 use serde::Deserialize;
 use service::{Call, Grant, Service};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,6 +38,8 @@ struct Screen {
     state: State,
     #[serde(skip)]
     services: BTreeMap<String, Service>,
+    #[serde(skip)]
+    bindings: BTreeMap<String, Binding>,
     body: Widget,
 }
 
@@ -65,6 +70,13 @@ enum Kind {
         bind: ButtonBindings,
         on: Events,
     },
+    Slider {
+        #[serde(skip)]
+        id: usize,
+        model: String,
+        min: i64,
+        max: i64,
+    },
     Progress {
         bind: ProgressBindings,
     },
@@ -89,6 +101,14 @@ pub enum Node {
         text: String,
         disabled: bool,
     },
+    Slider {
+        id: usize,
+        model: String,
+        min: i64,
+        max: i64,
+        value: i64,
+        status: Status,
+    },
     Progress {
         value: i64,
     },
@@ -105,11 +125,14 @@ pub struct Runtime {
     screen: Screen,
     clicks: Clicks,
     calls: Vec<Call>,
+    writes: Vec<Write>,
+    next_id: u64,
 }
 
 #[derive(Clone)]
 struct Scope<'a> {
     state: &'a State,
+    bindings: &'a BTreeMap<String, Binding>,
     services: &'a BTreeMap<String, Service>,
     locals: Vec<(&'a str, &'a Value)>,
     prefix: String,
@@ -229,6 +252,23 @@ fn interpolate(mut input: &str, state: &Scope) -> Result<String, String> {
 }
 
 impl Widget {
+    fn collect_models<'a>(&'a mut self, models: &mut BTreeSet<&'a str>, next_id: &mut usize) {
+        match &mut self.kind {
+            Kind::Slider { id, model, .. } => {
+                // Assign by template order once, independent of runtime visibility.
+                *id = *next_id;
+                *next_id += 1;
+                models.insert(model);
+            }
+            Kind::Column { children } => {
+                for child in children {
+                    child.collect_models(models, next_id);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn expand(
         &self,
         scope: &Scope,
@@ -305,6 +345,29 @@ impl Kind {
                 Node::Column(nodes)
             }
             Self::Text { text } => Node::Text(interpolate(text, scope)?),
+            Self::Slider {
+                id,
+                model,
+                min,
+                max,
+            } => {
+                let binding = scope
+                    .bindings
+                    .get(model)
+                    .ok_or_else(|| format!("Expected writable integer model '{model}'"))?;
+                let value = integer(scope, model)?;
+                if min >= max || !binding.contains(*min) || !binding.contains(*max) {
+                    return Err(format!("Invalid slider range for '{model}'"));
+                }
+                Node::Slider {
+                    id: *id,
+                    model: model.clone(),
+                    min: *min,
+                    max: *max,
+                    value,
+                    status: binding.status(),
+                }
+            }
             Self::Progress { bind } => Node::Progress {
                 value: integer(scope, &bind.value)?,
             },
@@ -336,6 +399,7 @@ impl Screen {
         let scope = Scope {
             state: &self.state,
             services: &self.services,
+            bindings: &self.bindings,
             locals: Vec::new(),
             prefix: String::new(),
         };
@@ -359,6 +423,8 @@ impl Runtime {
 
     pub fn load_with_services(yaml: &str, grants: BTreeMap<String, Grant>) -> Result<Self, String> {
         let mut screen: Screen = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+        let mut models = BTreeSet::new();
+        screen.body.collect_models(&mut models, &mut 0);
         for (alias, Grant { service, snapshot }) in grants {
             if alias.trim().is_empty() || alias.contains('.') || screen.state.contains_key(&alias) {
                 return Err(format!("Invalid or conflicting service alias '{alias}'"));
@@ -372,6 +438,20 @@ impl Runtime {
                 ));
             }
             service.check_snapshot(&snapshot)?;
+            for (name, property) in &service.properties {
+                if models.contains(format!("{alias}.{name}").as_str())
+                    && property.writable
+                    && let Value::Integer(value) = snapshot[name]
+                {
+                    if name.contains('.') || name.is_empty() {
+                        return Err(format!("Invalid property '{name}'"));
+                    }
+                    screen.bindings.insert(
+                        format!("{alias}.{name}"),
+                        Binding::new(value, property.min, property.max),
+                    );
+                }
+            }
             screen.state.insert(alias.clone(), Value::Object(snapshot));
             screen.services.insert(alias, service);
         }
@@ -380,6 +460,8 @@ impl Runtime {
             screen,
             clicks,
             calls: Vec::new(),
+            writes: Vec::new(),
+            next_id: 1,
         })
     }
 
@@ -398,6 +480,12 @@ impl Runtime {
             .get(alias)
             .ok_or_else(|| format!("Unknown service '{alias}'"))?;
         service.check_snapshot(&values)?;
+        let mut values = values;
+        for (name, value) in &mut values {
+            if let Some(binding) = self.screen.bindings.get(&format!("{alias}.{name}")) {
+                *value = Value::Integer(binding.display());
+            }
+        }
         self.replace(alias, Value::Object(values))
     }
 
