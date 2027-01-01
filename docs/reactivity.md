@@ -100,3 +100,17 @@ expressions as bindings, including service fields and request status helpers.
 They can reference other computed properties in any order. The runtime
 checks for cycles and name conflicts at load time and evaluates each
 property once per full render. Loop variables are local to their rows.
+
+### Reusable components
+
+The [volume controls](../runtime/examples/components.yaml) declare a
+screen-local component once and mount it twice using distinct IDs.
+Each instance owns its initial state for the lifetime of the screen.
+The parent supplies typed scalar props through `bind`. A child can read
+those props and change its own state. To request a parent action, it
+calls `emit(raise)`. The runtime resolves the instance's `on.raise` handler
+in the parent scope. Events have no payload and do not bubble.
+An unhandled event fails validation when the emitting button renders.
+
+This prototype supports static instances. Nested components, components
+inside loops and direct service access from a child are unsupported.

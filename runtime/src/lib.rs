@@ -1,4 +1,5 @@
 //! Synchronous runtime prototype for trusted local screens.
+mod component;
 mod model;
 pub mod service;
 use model::Binding;
@@ -6,6 +7,7 @@ pub use model::{Status, Write};
 use serde::Deserialize;
 use service::{Call, Grant, Service};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 type State = BTreeMap<String, Value>;
 
@@ -46,6 +48,10 @@ struct Screen {
     bindings: BTreeMap<String, Binding>,
     #[serde(skip)]
     requests: BTreeMap<String, Request>,
+    #[serde(default)]
+    components: BTreeMap<String, component::Component>,
+    #[serde(skip)]
+    instances: component::Instances,
     body: Widget,
 }
 
@@ -63,6 +69,14 @@ struct Widget {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 enum Kind {
+    Component {
+        id: String,
+        name: String,
+        #[serde(default)]
+        bind: BTreeMap<String, String>,
+        #[serde(default)]
+        on: BTreeMap<String, String>,
+    },
     Column {
         children: Vec<Widget>,
     },
@@ -101,6 +115,10 @@ pub enum Node {
         key: String,
         child: Box<Node>,
     },
+    Component {
+        id: String,
+        child: Box<Node>,
+    },
     Text(String),
     Button {
         id: String,
@@ -132,11 +150,12 @@ enum Request {
 }
 
 enum Action {
+    LocalIncrement(String, String, i64),
     Increment { target: String, amount: i64 },
     Call { target: Option<String>, call: Call },
 }
 
-type Clicks = BTreeMap<String, (bool, Action)>;
+type Clicks = BTreeMap<String, (bool, Arc<Action>)>;
 
 pub struct Runtime {
     screen: Screen,
@@ -148,6 +167,8 @@ pub struct Runtime {
 
 #[derive(Clone)]
 struct Scope<'a> {
+    screen: &'a Screen,
+    instance: Option<&'a component::Instance<'a>>,
     state: &'a State,
     computed: &'a State,
     requests: &'a BTreeMap<String, Request>,
@@ -158,11 +179,29 @@ struct Scope<'a> {
 }
 
 impl Scope<'_> {
-    fn action(&self, text: &str) -> Result<Action, String> {
+    fn action(&self, text: &str) -> Result<Arc<Action>, String> {
+        if let Some(event) = text.strip_prefix("emit(").and_then(|v| v.strip_suffix(')')) {
+            return self
+                .instance
+                .and_then(|i| i.handlers.get(event.trim()))
+                .cloned()
+                .ok_or_else(|| format!("Unhandled component event '{event}'"));
+        }
+        self.parse_action(text).map(Arc::new)
+    }
+
+    fn parse_action(&self, text: &str) -> Result<Action, String> {
         if let Some((target, amount)) = text.split_once("+=") {
             let target = target.trim();
             if !matches!(self.state.get(target), Some(Value::Integer(_))) {
                 return Err(format!("Expected integer state '{target}'"));
+            }
+            if let Some(instance) = self.instance {
+                return Ok(Action::LocalIncrement(
+                    instance.id.into(),
+                    target.into(),
+                    integer(self, amount)?,
+                ));
             }
             return Ok(Action::Increment {
                 target: target.into(),
@@ -397,6 +436,9 @@ impl Widget {
 impl Kind {
     fn render(&self, scope: &Scope, clicks: &mut Clicks) -> Result<Node, String> {
         Ok(match self {
+            Self::Component { id, name, bind, on } => {
+                scope.component(id, name, bind, on, clicks)?
+            }
             Self::Column { children } => {
                 let mut nodes = Vec::new();
                 let mut keys = BTreeSet::new();
@@ -505,6 +547,8 @@ impl Screen {
 
     fn scope<'a>(&'a self, computed: &'a State) -> Scope<'a> {
         Scope {
+            screen: self,
+            instance: None,
             computed,
             state: &self.state,
             requests: &self.requests,
@@ -575,6 +619,9 @@ impl Runtime {
             screen.state.insert(alias.clone(), Value::Object(snapshot));
             screen.services.insert(alias, service);
         }
+        screen
+            .instances
+            .initialize(&screen.body, &screen.components, false)?;
         screen.computed_order = screen.order_computed()?;
         let (_, clicks) = screen.resolve()?;
         Ok(Self {
@@ -704,7 +751,10 @@ impl Runtime {
         if *disabled {
             return Err(format!("Button '{id}' is disabled"));
         }
-        match action {
+        match action.as_ref() {
+            Action::LocalIncrement(id, target, amount) => {
+                self.increment_instance(&id.clone(), &target.clone(), *amount)
+            }
             Action::Call { target, call } => {
                 let mut call = call.clone();
                 call.id = self.next_id;

@@ -1,0 +1,31 @@
+state: { left: 20, right: 40 }
+components:
+  Volume:
+    props: { level: integer }
+    state: { previews: 0 }
+    body:
+      type: column
+      children:
+        - type: text
+          text: "Volume {{ level }} · previews {{ previews }}"
+        - type: button
+          id: preview
+          text: Preview
+          on: { click: previews += 1 }
+        - type: button
+          id: raise
+          text: Raise
+          on: { click: emit(raise) }
+body:
+  type: column
+  children:
+    - type: component
+      id: headphones
+      name: Volume
+      bind: { level: left }
+      on: { raise: left += 1 }
+    - type: component
+      id: speakers
+      name: Volume
+      bind: { level: right }
+      on: { raise: right += 1 }
