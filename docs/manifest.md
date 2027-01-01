@@ -37,3 +37,58 @@ Validate entry references, unique widget IDs, widget properties and service
 members before dispatch. Resolve paths only within the registered bundle.
 The first prototype reads a single [counter screen](../runtime/examples/counter.yaml).
 See [component syntax](reactivity.md#reusable-components). Migration from include blocks remains open.
+
+## Meshine registration today
+
+The current daemon expects a different registration envelope from the
+proposal above. The [integration test](../integration/manifest_test.go)
+registers this shape in an isolated instance of Meshine's user daemon.
+
+```yaml
+app: { id: runtime-volume, name: Volume }
+api: { key_exchange: com.deskconn.example.key.exchange }
+entry_screen: main
+screens: [main.yaml]
+uses: { audio: io.meshine.audio/1 }
+```
+
+The key exchange is an example registration value. A working provider
+must supply its own. Put `id: main` at the top of
+[the volume screen](../runtime/examples/volume.yaml) for `main.yaml`.
+Meshine resolves the file list into a map keyed by screen ID before
+returning the enabled app. The registration envelope stays outside the
+screen language.
+
+Use `loadMeshineApp` in [JavaScript](../web/src/meshine.ts) or
+[Dart](../packages/renderer-dart/lib/meshine.dart) with an authenticated
+host connection, a new runtime session, the selected app ID and host
+grants. The adapters call `com.deskconn.manifest.get`. They pass the
+resolved JSON to `load_bundle`. Reserve `load` for trusted local YAML.
+
+The host must authenticate the source and approve each grant for this
+device and app. Only include permitted members in the service description.
+Never construct grants from the bundle's own declarations. Rust requires
+matching app and entry IDs and exact service aliases and versions. It renders
+plain text and accepts no paths or executable scripts as widgets. The host
+must authorize each effect and dispose the session on revocation. The
+prototype does not verify publisher signatures or implement a permission UI.
+
+The bridge caps each JSON command at 1 MiB. A resolved manifest may contain
+10,000 JSON values at depth up to 32, with keys up to 256 bytes and string
+values up to 8 KiB. The runtime caps computed properties at 256 and component
+instances at 64. A per-render budget charges widget visits, row expansion,
+lookups and text copying. This limits nested loop expansion even on later
+updates. These prototype limits do not replace host resource controls.
+
+### Integration check
+
+On Linux, install the [bridge prerequisites](bridges.md), run `npm install`
+in `web/` and `flutter pub get` in `packages/renderer-dart/`. With the
+Meshine Go checkout in `../meshine` or `MESHINE_DIR`, run
+`./integration/test-meshine.sh` from the repository root.
+
+The script uses a Go test overlay and temporary daemon storage. It
+registers, fetches and disables three apps. It replays the fetched
+manifests through the web adapter, simulates audio, file and sensor
+provider responses, then compares the native Dart and WebAssembly trees,
+errors and effects for every command. It leaves the running daemon alone.

@@ -30,8 +30,8 @@ The [file browser](../runtime/examples/files.yaml) uses ordinary bindings.
 After dispatch, the host drains `Runtime::take_calls()` once and routes
 each call by alias and method. Rendering alone never queues a call.
 Arguments currently support scalar expressions. The host supplies new
-property values through `Runtime::snapshot`. A rejected snapshot leaves
-the previous screen and handlers intact. Lists and objects are checked
+property values through `Runtime::snapshot`. A rejected snapshot blocks stale actions. The host displays the error
+and renders again. A valid replacement restores the controls. Lists and objects are checked
 at the top level. Row fields are resolved when rendered.
 
 Transient events have a name and payload type. Providers can validate
@@ -64,6 +64,9 @@ model, value and base revision. Complete it with
 `finish_write(id, Err(message))`. A rejection discards queued edits.
 Each slider reports `Stale`, `Ready`, `Pending` or `Error(message)`.
 
+On an invalid observation, show the host error and render the stale
+slider. Replace the subscription before accepting another sample. If rollback
+reveals invalid data, the session drops pending effects and requires a reload.
 Slider bounds restrict edits. Renderers clamp the thumb and retain the real
 service value in bindings. An invalid acknowledgement (including a revision
 that fails to advance) cancels pending and queued edits and marks the model
@@ -127,7 +130,8 @@ and have no result state.
 A target must be a top-level local variable matching the method's declared
 result type. Its previous value stays visible during loading and on failure.
 A result that fails type checking or rendering also sets the error state.
-Retrying clears the error. A successful result replaces the entire value.
+If the failure view itself cannot render, the runtime displays a reload
+message and disables controls. Otherwise, retrying clears the error. A successful result replaces the entire value.
 
 Only the latest request per target can commit. The Next button requests
 `page = files.list(page.path, page.next)`. Opening a directory requests

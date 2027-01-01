@@ -1,0 +1,9 @@
+body:
+  type: column
+  children:
+    - type: text
+      if: sensor.online
+      text: "Temperature: {{ sensor.temperature }} °C"
+    - type: text
+      if: sensor.stale
+      text: Offline

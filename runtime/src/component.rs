@@ -35,6 +35,9 @@ impl Instances {
                 }
             }
             Kind::Component { id, name, .. } => {
+                if self.states.len() >= 64 {
+                    return Err("Component instance limit exceeded".into());
+                }
                 if repeated {
                     return Err("Repeated components are unsupported".into());
                 }
@@ -81,7 +84,18 @@ impl Scope<'_> {
             let expr = bind
                 .get(key)
                 .ok_or_else(|| format!("Missing input '{key}'"))?;
-            let value = evaluate(self, expr)?;
+            // A hidden component can depend on fields that arrive in a later snapshot.
+            // Validate its body with typed inputs until the component becomes visible.
+            let value = if self.deferred_path(expr) {
+                match kind {
+                    service::Type::Integer => Value::Integer(0),
+                    service::Type::Boolean => Value::Boolean(false),
+                    service::Type::String => Value::String(String::new()),
+                    _ => return Err(format!("{name}.{key}: expected a scalar input")),
+                }
+            } else {
+                evaluate(self, expr)?
+            };
             kind.check(&value)
                 .map_err(|e| format!("{name}.{key}: {e}"))?;
             props.insert(key.clone(), value);
@@ -100,6 +114,7 @@ impl Scope<'_> {
             requests: &empty,
             bindings: &BTreeMap::new(),
             services: &BTreeMap::new(),
+            template_names: self.template_names.clone(),
             locals: Vec::new(),
             prefix: format!("@component{}:{id}", id.len()),
         };

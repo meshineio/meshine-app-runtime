@@ -3,7 +3,7 @@
 Both clients send JSON commands to a session that owns one Rust runtime.
 Load once with `{ "op": "load", "yaml": "..." }` and optional host grants.
 Each grant contains a service description and snapshot. A successful command
-returns `tree`, `calls` and `writes`. Deliver effects once. A failed command
+returns `tree`, `calls` and `writes`, plus `screen_id` and `title` when supplied. Deliver effects once. A failed command
 returns `error`. Use integers within JavaScript's safe integer range across
 clients. See the [commands](../runtime/src/bridge.rs) and the shared
 [counter trace](../runtime/fixtures/counter.json).
@@ -13,6 +13,13 @@ fail the assigned request. Malformed write confirmations require a new
 subscription. Return completions only to their originating session. If a
 payload cannot be encoded or exceeds the host limit, send a small
 `{"Err":"Result unavailable"}` for the same call ID instead.
+
+Use the exported `sendRuntime(session, command)` helper in JavaScript or
+`RuntimeSession.send` in Dart. They replace oversized payloads and handle parser rejections for
+completions, snapshots and observations. The raw bridge rejects commands
+over 1 MiB. Raw callers must handle size limits and `invalid_command`
+errors by sending a small failure with the same ID, alias or model. If a service snapshot fails, show the error and render
+again to replace the old controls until a valid snapshot arrives.
 
 ## JavaScript
 
@@ -35,8 +42,7 @@ try {
 ## Vue
 
 Pass the response tree to `<RuntimeTree :tree="tree" @command="send" />`.
-The parent owns the session and passes emitted commands to `session.send`
-as JSON. Replace the tree on success and handle the returned effects.
+The parent owns the session and passes emitted commands to `sendRuntime`. Replace the tree on success and handle the returned effects.
 Run `npm run test:runtime` in `web/` for the WebAssembly trace and Vue
 integration tests. The existing manifest renderer remains available.
 

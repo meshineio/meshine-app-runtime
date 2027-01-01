@@ -139,3 +139,21 @@ body:
     assert_ne!(ids[0], ids[1]);
     app.dispatch(ids[1], "click").unwrap();
 }
+
+#[test]
+fn rejects_duplicate_button_templates_before_lists_fill() {
+    let yaml = r#"
+state: { count: 0, favorites: [], files: [] }
+body:
+  type: column
+  children:
+    - type: column
+      children:
+        - { type: button, for: item in favorites, key: item.id, id: open, text: Open, on: {click: count += 1} }
+    - type: column
+      children:
+        - { type: button, for: item in files, key: item.id, id: open, text: Open, on: {click: count += 1} }
+"#;
+    assert!(matches!(Runtime::load(yaml), Err(e) if e.contains("Duplicate button ID")));
+    Runtime::load(&yaml.replacen("id: open", "id: favorite", 1)).unwrap();
+}

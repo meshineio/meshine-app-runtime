@@ -51,5 +51,9 @@ cargo run --example counter
 cargo test
 ```
 
-The example prints the resolved tree before and after two clicks. It accepts
-trusted local screens only. Remote bundles and service calls are future work.
+The counter prints the tree before and after two clicks. Explore
+[bindings and components](docs/reactivity.md), [services](docs/services.md),
+[JavaScript and Dart bindings](docs/bridges.md) and
+[Meshine integration](docs/manifest.md#meshine-registration-today).
+The shared renderers are opt-in. The integration test uses an isolated
+daemon and simulated service providers.

@@ -94,3 +94,41 @@ test('slider focus follows the template even with repeated models', async () => 
     view.unmount()
   }
 })
+
+test('oversized and deep snapshots deactivate stale controls', async () => {
+  const { sendRuntime } = await import('../src/meshine')
+  const session = new Session()
+  try {
+    const service = { id: 'files/1', properties: { entries: { type: 'list' } } }
+    const values = { entries: ['a'] }
+    const yaml = 'state: {n: 0}\nbody: {type: button, id: go, text: Go, on: {click: n += 1}}'
+    sendRuntime(session, { op: 'load', yaml, grants: { files: { service, snapshot: values } } })
+    let deep: unknown = []
+    for (let i = 0; i < 140; i++) deep = [deep]
+    for (const bad of [['€'.repeat(400000)], deep]) {
+      expect(() => sendRuntime(session, { op: 'snapshot', alias: 'files', values: { entries: bad } })).toThrow()
+      expect(() => sendRuntime(session, { op: 'click', id: 'go' })).toThrow()
+      sendRuntime(session, { op: 'snapshot', alias: 'files', values })
+      expect(sendRuntime(session, { op: 'click', id: 'go' }).tree.Button.id).toBe('go')
+    }
+  } finally {
+    session.free()
+  }
+})
+
+test('a deeply nested result still ends loading', async () => {
+  const { sendRuntime } = await import('../src/meshine')
+  const session = new Session()
+  try {
+    const yaml = readFileSync('../runtime/examples/directory.yaml', 'utf8')
+    const service = { id: 'files/1', methods: { list: { args: ['string', 'integer'], result: 'object' } } }
+    sendRuntime(session, { op: 'load', yaml, grants: { files: { service, snapshot: {} } } })
+    const [call] = sendRuntime(session, { op: 'click', id: 'home' }).calls
+    let deep: unknown = []
+    for (let i = 0; i < 140; i++) deep = [deep]
+    const result = sendRuntime(session, { op: 'finish_call', id: call.id, result: { Ok: deep } })
+    expect(result.tree.Column[2].Text).toBe('Result unavailable')
+  } finally {
+    session.free()
+  }
+})

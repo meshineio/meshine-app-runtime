@@ -7,6 +7,12 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    LoadBundle {
+        id: String,
+        bundle: serde_json::Value,
+        #[serde(default)]
+        grants: BTreeMap<String, Grant>,
+    },
     Load {
         yaml: String,
         #[serde(default)]
@@ -22,7 +28,7 @@ enum Command {
     },
     Snapshot {
         alias: String,
-        values: BTreeMap<String, Value>,
+        values: serde_json::Value,
     },
     Observe {
         model: String,
@@ -67,6 +73,10 @@ impl Session {
     }
 
     pub fn send(&mut self, input: &str) -> String {
+        if input.len() > 1_048_576 {
+            return json!({"error":"Command size limit exceeded","invalid_command":true})
+                .to_string();
+        }
         let cmd = match serde_json::from_str(input) {
             Ok(cmd) => cmd,
             Err(error) => {
@@ -82,20 +92,30 @@ impl Session {
 
 impl Session {
     fn execute(&mut self, cmd: Command) -> Result<String, String> {
-        if let Command::Load { yaml, grants } = cmd {
+        if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
             if self.runtime.is_some() {
                 return Err("Session already loaded".into());
             }
-            self.runtime = Some(Runtime::load_with_services(&yaml, grants)?);
+            self.runtime = Some(match cmd {
+                Command::Load { yaml, grants } => Runtime::load_with_services(&yaml, grants)?,
+                Command::LoadBundle { id, bundle, grants } => {
+                    Runtime::load_bundle(&id, bundle, grants)?
+                }
+                _ => unreachable!(),
+            });
             return self.execute(Command::Render);
         }
         let app = self.runtime.as_mut().ok_or("Load a screen first")?;
         let tree = match cmd {
-            Command::Load { .. } => unreachable!(),
+            Command::Load { .. } | Command::LoadBundle { .. } => unreachable!(),
             Command::Render => app.render(),
             Command::Click { id } => app.dispatch(&id, "click"),
             Command::Update { name, value } => app.update(&name, value),
-            Command::Snapshot { alias, values } => app.snapshot(&alias, values),
+            Command::Snapshot { alias, values } => {
+                let values = serde_json::from_value(values)
+                    .map_err(|_| "Invalid service snapshot".to_string());
+                app.apply_snapshot(&alias, values)
+            }
             Command::Observe {
                 model,
                 value,
@@ -121,7 +141,14 @@ impl Session {
                 app.finish_call(id, outcome)
             }
         }?;
-        Ok(json!({"tree":tree,"calls":app.take_calls(),"writes":app.take_writes()}).to_string())
+        let mut response = json!({"tree":tree,"calls":app.take_calls(),"writes":app.take_writes()});
+        if let Some(title) = app.title() {
+            response["title"] = json!(title);
+        }
+        if let Some(id) = app.screen_id() {
+            response["screen_id"] = json!(id);
+        }
+        Ok(response.to_string())
     }
 }
 

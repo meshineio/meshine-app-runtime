@@ -50,16 +50,17 @@ impl Binding {
             .unwrap_or(self.confirmed)
     }
 
-    pub fn status(&self) -> Status {
-        if self.revision.is_none() {
+    pub(super) fn status(&self, screen: &crate::Screen) -> Result<Status, String> {
+        Ok(if self.revision.is_none() {
             Status::Stale
         } else if self.pending.is_some() {
             Status::Pending
         } else if let Some(error) = &self.error {
+            screen.spend(error.len())?;
             Status::Error(error.clone())
         } else {
             Status::Ready
-        }
+        })
     }
 
     fn confirm(&mut self, value: i64, revision: u64) -> Result<(), String> {
@@ -182,6 +183,7 @@ impl Runtime {
     pub fn disconnect(&mut self, model: &str) -> Result<Node, String> {
         let b = self.binding(model)?;
         self.commit_binding(model, Binding::new(b.confirmed, b.min, b.max))
+            .or_else(|_| self.require_reload())
     }
 
     fn commit_binding(&mut self, model: &str, mut b: Binding) -> Result<Node, String> {
