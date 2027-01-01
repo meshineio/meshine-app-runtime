@@ -82,3 +82,21 @@ Pass the rendered button ID unchanged to `dispatch`. The runtime reserves
 IDs starting with `@` for keyed rows. Reordering preserves IDs, and hidden
 or removed buttons reject clicks. A failed update preserves the previous
 state and click handlers.
+
+### Computed properties
+
+The [computed counter](../runtime/examples/computed.yaml) uses one condition
+to show a message and disable a button.
+
+```yaml
+state: { count: 0, limit: 2 }
+computed:
+  full: count >= limit
+```
+
+Use `if: full`, `bind: { disabled: full }` or `{{ full }}` in text.
+Computed properties are read-only screen values. They use the same scalar
+expressions as bindings, including service fields and request status helpers.
+They can reference other computed properties in any order. The runtime
+checks for cycles and name conflicts at load time and evaluates each
+property once per full render. Loop variables are local to their rows.
