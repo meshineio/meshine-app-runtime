@@ -7,7 +7,8 @@
   "scripts": {
     "build:wasm": "cd ../runtime && cargo build --locked --release --target wasm32-unknown-unknown && wasm-bindgen target/wasm32-unknown-unknown/release/meshine_runtime.wasm --target web --out-dir ../web/dist/runtime",
     "test:wasm": "npm run build:wasm && node wasm.test.mjs",
-    "test": "vitest run",
+    "test:runtime": "npm run test:wasm && vitest run integration",
+    "test": "vitest run test/",
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
