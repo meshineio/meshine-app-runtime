@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:app_engine/runtime_session.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:meshine_runtime/runtime_session.dart';
+import 'package:test/test.dart';
 
 void main() {
   test('counter trace and session lifetime', () {
     final library = DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!);
-    final yaml = File('../../runtime/examples/counter.yaml').readAsStringSync();
+    final yaml = File('../../examples/runtime/counter.yaml').readAsStringSync();
     final trace = jsonDecode(File('../../runtime/fixtures/counter.json').readAsStringSync()) as List;
     for (var i = 0; i < 20; i++) {
       final session = RuntimeSession(library);

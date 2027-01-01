@@ -1,6 +1,6 @@
 use meshine_runtime::{Node, Runtime};
 
-const YAML: &str = include_str!("../examples/limit.yaml");
+const YAML: &str = include_str!("../../examples/runtime/limit.yaml");
 
 fn tree(count: i64, disabled: bool) -> Node {
     Node::Column(vec![

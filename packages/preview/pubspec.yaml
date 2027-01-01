@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   app_engine:
-    path: ../renderer-dart
+    path: ../../renderers/flutter
   path: ^1.9.0
   yaml: ^3.1.0
 

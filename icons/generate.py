@@ -1,4 +1,4 @@
-"""Generates the named icons, web/src/icons.ts and packages/renderer-dart/lib/src/icons.dart, from names.txt.
+"""Generates the named icons, renderers/vue/src/icons.ts and renderers/flutter/lib/src/icons.dart, from names.txt.
 
 The web renderer's paths come from Material Icons' filled SVGs (Apache-2.0):
 
@@ -30,7 +30,7 @@ ts += ['// Each is SVG paths on a 24×24 view box.', 'export const manifestIcons
 for name in names:
     ts.append(f"  {name}: [{', '.join(repr(d) for d in paths[name])}],")
 ts.append('}\n')
-(repo / 'web/src/icons.ts').write_text('\n'.join(ts))
+(repo / 'renderers/vue/src/icons.ts').write_text('\n'.join(ts))
 
 dart = ['/// ' + l for l in header.splitlines()]
 dart += ['library;', '', "import 'package:flutter/material.dart';", '',
@@ -38,5 +38,5 @@ dart += ['library;', '', "import 'package:flutter/material.dart';", '',
          'const Map<String, IconData> manifestIcons = {']
 dart += [f"  '{name}': Icons.{name}," for name in names]
 dart.append('};\n')
-(repo / 'packages/renderer-dart/lib/src/icons.dart').write_text('\n'.join(dart))
+(repo / 'renderers/flutter/lib/src/icons.dart').write_text('\n'.join(dart))
 print(len(names), 'icons')

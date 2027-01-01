@@ -1,0 +1,14 @@
+{
+  "name": "@meshineio/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./wasm": "./dist/meshine_runtime.js"
+  },
+  "scripts": {
+    "build": "cd ../../runtime && cargo build --locked --release --target wasm32-unknown-unknown && wasm-bindgen target/wasm32-unknown-unknown/release/meshine_runtime.wasm --target web --out-dir ../bindings/js/dist",
+    "test": "npm run build && node wasm.test.mjs"
+  }
+}

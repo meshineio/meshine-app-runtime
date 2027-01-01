@@ -25,14 +25,15 @@ again to replace the old controls until a valid snapshot arrives.
 
 Install the Rust target with `rustup target add wasm32-unknown-unknown`
 and the matching CLI with `cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
-In `web/`, run `npm run test:wasm` to build and test the browser module in Node.
+In `bindings/js/`, run `npm test` to build and test the browser module in Node.
 
 ```js
-import init, { Session } from './dist/runtime/meshine_runtime.js'
+import init, { Session } from './dist/meshine_runtime.js'
+import { sendRuntime } from './index.js'
 await init()
 const session = new Session()
 try {
-  const response = JSON.parse(session.send(JSON.stringify({ op: 'load', yaml })))
+  const response = sendRuntime(session, { op: 'load', yaml })
   console.log(response)
 } finally {
   session.free()
@@ -43,12 +44,12 @@ try {
 
 Pass the response tree to `<RuntimeTree :tree="tree" @command="send" />`.
 The parent owns the session and passes emitted commands to `sendRuntime`. Replace the tree on success and handle the returned effects.
-Run `npm run test:runtime` in `web/` for the WebAssembly trace and Vue
+Run `npm run test:runtime` in `renderers/vue/` for the WebAssembly trace and Vue
 integration tests. The existing manifest renderer remains available.
 
 ## Dart
 
-Import `package:app_engine/runtime_session.dart`. Pass a dynamic library
+Import `package:meshine_runtime/runtime_session.dart`. Pass a dynamic library
 to `RuntimeSession`, call `send` with a command map and dispose the session
 in a finally block or the owning widget's dispose method. Native errors
 surface as Dart `StateError`s. Applications package the Rust library for
@@ -58,9 +59,7 @@ the repository root, use the following commands.
 ```sh
 (cd runtime && cargo build --locked)
 export MESHINE_RUNTIME="$PWD/runtime/target/debug/libmeshine_runtime.so"
-cd packages/renderer-dart
-flutter pub get
-flutter test integration
+(cd bindings/dart && dart pub get && dart test)
 ```
 
 ## Flutter
@@ -68,5 +67,7 @@ flutter test integration
 Import `package:app_engine/runtime_tree.dart` and render
 `RuntimeTree(tree: response['tree'], onCommand: send)`. The parent sends
 commands to the session and updates the tree in response. Keyed rows use
-Flutter value keys. The [widget tests](../packages/renderer-dart/integration/tree_test.dart)
-exercise the native bridge with real Rust screens.
+Flutter value keys. The [widget tests](../renderers/flutter/integration/tree_test.dart)
+exercise the native bridge with real Rust screens. With the same
+`MESHINE_RUNTIME` environment variable, run `flutter pub get` and
+`flutter test integration/tree_test.dart` in `renderers/flutter/`.

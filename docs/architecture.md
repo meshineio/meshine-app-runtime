@@ -25,8 +25,8 @@ every operation.
 The [bridges](bridges.md) share a counter fixture. Vue and Flutter tests
 exercise clicks and keyed row reordering. The Meshine integration check
 compares the two Rust builds for an audio slider, paged file browser and
-reconnecting sensor. Live provider adapters, mobile packaging and migration
-of the existing clients remain open.
+reconnecting sensor. The Resource Monitor pilot lives in the web and mobile clients.
+The JavaScript and Dart bindings have no UI framework dependency.
 
 See [manifest](manifest.md), [reactivity](reactivity.md) and
 [services](services.md). These proposals may change as examples reveal gaps.

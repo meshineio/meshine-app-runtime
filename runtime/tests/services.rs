@@ -4,8 +4,8 @@ use meshine_runtime::{
 };
 use std::collections::BTreeMap;
 
-const SCREEN: &str = include_str!("../examples/files.yaml");
-const DESCRIPTION: &str = include_str!("../examples/files.service.yaml");
+const SCREEN: &str = include_str!("../../examples/runtime/files.yaml");
+const DESCRIPTION: &str = include_str!("../../examples/runtime/files.service.yaml");
 
 struct MockFiles {
     directory: String,

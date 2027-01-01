@@ -11,11 +11,11 @@ implement the same contract.
 The host resolves manifest aliases against approved service IDs such as
 `io.meshine.files/1`. It passes a map of aliases to `Grant` values into
 `Runtime::load_with_services`. Each grant contains a versioned
-[description](../runtime/examples/files.service.yaml) and a complete
+[description](../examples/runtime/files.service.yaml) and a complete
 snapshot. The host checks the requested version and permissions. The core
 checks the ID format, property names, types and integer ranges.
 
-The [file browser](../runtime/examples/files.yaml) uses ordinary bindings.
+The [file browser](../examples/runtime/files.yaml) uses ordinary bindings.
 
 ```yaml
 - type: button
@@ -42,8 +42,8 @@ Run `cargo test --test services` in `runtime/` to exercise the
 
 ## Two-way integer bindings
 
-The [volume screen](../runtime/examples/volume.yaml) uses a writable
-integer from the [audio description](../runtime/examples/audio.service.yaml).
+The [volume screen](../examples/runtime/volume.yaml) uses a writable
+integer from the [audio description](../examples/runtime/audio.service.yaml).
 
 ```yaml
 type: slider
@@ -95,8 +95,8 @@ exercises the host boundary with simulated provider responses in
 
 ## Asynchronous method results
 
-The [directory browser](../runtime/examples/directory.yaml) assigns the
-result of [a listing request](../runtime/examples/directory.service.yaml)
+The [directory browser](../examples/runtime/directory.yaml) assigns the
+result of [a listing request](../examples/runtime/directory.service.yaml)
 to a local variable. The initial value gives the screen data to render
 before the first click.
 

@@ -26,7 +26,7 @@ when the last consumer disappears.
 
 ## Supported in the Rust prototype
 
-The [limited counter](../runtime/examples/limit.yaml) shows three ways to
+The [limited counter](../examples/runtime/limit.yaml) shows three ways to
 display the same state.
 
 ```yaml
@@ -59,7 +59,7 @@ dispatch so a delayed click cannot increment the counter past its limit.
 
 ### Conditional widgets and lists
 
-The [shopping list](../runtime/examples/list.yaml) renders a button for
+The [shopping list](../examples/runtime/list.yaml) renders a button for
 each available item. Each click adds that item's current price to the total.
 
 ```yaml
@@ -89,7 +89,7 @@ state and click handlers.
 
 ### Computed properties
 
-The [computed counter](../runtime/examples/computed.yaml) uses one condition
+The [computed counter](../examples/runtime/computed.yaml) uses one condition
 to show a message and disable a button.
 
 ```yaml
@@ -107,7 +107,7 @@ property once per full render. Loop variables are local to their rows.
 
 ### Reusable components
 
-The [volume controls](../runtime/examples/components.yaml) declare a
+The [volume controls](../examples/runtime/components.yaml) declare a
 screen-local component once and mount it twice using distinct IDs.
 Each instance owns its initial state for the lifetime of the screen.
 The parent supplies typed scalar props through `bind`. A child can read

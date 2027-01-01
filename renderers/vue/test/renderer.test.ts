@@ -278,8 +278,8 @@ describe('renderer', () => {
   })
 
   test('named icons are exactly icons/names.txt', () => {
-    // Tests run in web/.
-    const names = readFileSync(join(process.cwd(), '..', 'icons', 'names.txt'), 'utf8')
+    // Tests run in renderers/vue/.
+    const names = readFileSync(join(process.cwd(), '../..', 'icons', 'names.txt'), 'utf8')
       .split('\n')
       .filter((line) => !line.startsWith('#'))
       .flatMap((line) => line.split(' '))

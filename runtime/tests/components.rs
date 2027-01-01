@@ -1,5 +1,5 @@
 use meshine_runtime::{Node, Runtime, Value};
-const YAML: &str = include_str!("../examples/components.yaml");
+const YAML: &str = include_str!("../../examples/runtime/components.yaml");
 
 fn inspect(node: &Node, labels: &mut Vec<String>, ids: &mut Vec<String>) {
     match node {

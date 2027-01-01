@@ -1,6 +1,6 @@
 use meshine_runtime::{Node, Runtime, Value};
 
-const YAML: &str = include_str!("../examples/list.yaml");
+const YAML: &str = include_str!("../../examples/runtime/list.yaml");
 
 fn items(rows: &str) -> Value {
     serde_yaml_ng::from_str(rows).unwrap()

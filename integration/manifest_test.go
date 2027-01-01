@@ -107,12 +107,11 @@ uses: {system: io.meshine.system/1}
 			}))
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			root := filepath.Dir(filepath.Dir(os.Getenv("EXAMPLES")))
-			cmd := exec.CommandContext(ctx, "node", "integration/live.mjs")
-			cmd.Dir = filepath.Join(root, "web")
+			cmd := exec.CommandContext(ctx, "node", "tests/runtime-live.mjs")
+			cmd.Dir = os.Getenv("MESHINE_WEB_DIR")
 			if client == "dart" {
-				cmd = exec.CommandContext(ctx, "dart", "integration/live.dart")
-				cmd.Dir = filepath.Join(root, "packages/renderer-dart")
+				cmd = exec.CommandContext(ctx, "dart", "integration/runtime_live.dart")
+				cmd.Dir = os.Getenv("MESHINE_MOBILE_DIR")
 			}
 			cmd.Stderr = os.Stderr
 			out, err := cmd.StdoutPipe()

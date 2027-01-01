@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { parse } from 'yaml'
-import { initSync, Session } from '../dist/runtime/meshine_runtime.js'
-import { loadMeshineApp, sendRuntime } from '../src/meshine.ts'
+import { initSync, Session } from '../../../bindings/js/dist/meshine_runtime.js'
+import { sendRuntime } from '../../../bindings/js/index.js'
 
-initSync({ module: readFileSync('dist/runtime/meshine_runtime_bg.wasm') })
+initSync({ module: readFileSync('../../bindings/js/dist/meshine_runtime_bg.wasm') })
 
 // Replay the results of the isolated daemon calls from manifest_test.go.
-const host = {
-  async call(procedure, [id]) {
-    assert.equal(procedure, 'com.deskconn.manifest.get')
-    const bundle = JSON.parse(readFileSync(`${process.env.BUNDLES}/${id}.json`))
-    return { args: [bundle] }
-  },
-}
-
 async function example(name, alias, snapshot, run) {
   const wasm = new Session()
   const trace = []
@@ -25,11 +17,13 @@ async function example(name, alias, snapshot, run) {
       return output
     },
   }
-  const service = parse(readFileSync(`../runtime/examples/${name === 'volume' ? 'audio' : name}.service.yaml`, 'utf8'))
+  const service = parse(readFileSync(`../../examples/runtime/${name === 'volume' ? 'audio' : name}.service.yaml`, 'utf8'))
   const id = 'runtime-' + name
   try {
-    await assert.rejects(loadMeshineApp(host, session, id, {}), /approved grants/)
-    const first = await loadMeshineApp(host, session, id, { [alias]: { service, snapshot } })
+    const bundle = JSON.parse(readFileSync(`${process.env.BUNDLES}/${id}.json`))
+    const load = grants => sendRuntime(session, { op: 'load_bundle', id, bundle, grants })
+    assert.throws(() => load({}), /approved grants/)
+    const first = load({ [alias]: { service, snapshot } })
     run(first.tree, command => {
       const response = sendRuntime(session, command)
       assert.equal(response.error, undefined)

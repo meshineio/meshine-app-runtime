@@ -25,17 +25,26 @@ See [`examples/`](examples) for complete apps, and [`blocks/`](blocks) for each 
 
 ## Layout
 
-- `blocks/`: the ready-made blocks
-- `examples/`: example apps
-- `icons/`: the icon names blocks can use
-- `packages/renderer-dart/`: the Flutter renderer
-- `web/`: the Vue renderer
+- `runtime/` contains the Rust crate and its native and WebAssembly entry points.
+- `bindings/js/` and `bindings/dart/` expose sessions without a UI framework.
+- `renderers/vue/` and `renderers/flutter/` render the resolved tree and support existing manifest apps.
+- `examples/runtime/` contains shared YAML screens and service descriptions. Other example folders contain complete apps.
+- `blocks/` and `icons/` contain the existing manifest blocks and icon names.
+- `packages/preview/` contains the Flutter desktop preview.
+- `integration/` tests the runtime against an isolated Meshine daemon.
 
 ## Test
 
-```bash
-(cd web && npm install && npm test)
-(cd packages/renderer-dart && flutter test)
+See the [binding prerequisites](docs/bridges.md) for Rust targets and wasm-bindgen.
+Run the following from the repository root on Linux.
+
+```sh
+(cd runtime && cargo build --locked && cargo test --locked)
+export MESHINE_RUNTIME="$PWD/runtime/target/debug/libmeshine_runtime.so"
+(cd bindings/js && npm test)
+(cd bindings/dart && dart pub get && dart test)
+(cd renderers/vue && npm install && npm test)
+(cd renderers/flutter && flutter pub get && flutter test)
 ```
 
 ## Experimental Rust runtime
@@ -60,5 +69,6 @@ The shared renderers are opt-in. The isolated daemon integration test reads a re
 simulates the audio, directory and temperature providers.
 
 The [live Resource Monitor adapters](docs/manifest.md#live-resource-monitor-adapter)
-poll a real isolated daemon in the integration test and feed the same
+live in the client repositories. They poll an isolated daemon in the optional
+`./integration/test-meshine.sh --live` check and feed the same
 YAML screen through WebAssembly and native Dart.

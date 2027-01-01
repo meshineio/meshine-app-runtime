@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs'
 import { mount } from '@vue/test-utils'
 import { h, shallowRef } from 'vue'
 import { expect, test } from 'vitest'
-import { initSync, Session } from '../dist/runtime/meshine_runtime.js'
+import { initSync, Session } from '../../../bindings/js/dist/meshine_runtime.js'
 import { RuntimeTree, type RuntimeNode } from '../src/vue/RuntimeTree'
 
-initSync({ module: readFileSync('dist/runtime/meshine_runtime_bg.wasm') })
+initSync({ module: readFileSync('../../bindings/js/dist/meshine_runtime_bg.wasm') })
 
 function screen(name: string) {
   const session = new Session()
@@ -15,7 +15,7 @@ function screen(name: string) {
     if (response.error) throw new Error(response.error)
     tree.value = response.tree
   }
-  const yaml = readFileSync(`../runtime/examples/${name}.yaml`, 'utf8')
+  const yaml = readFileSync(`../../examples/runtime/${name}.yaml`, 'utf8')
   send({ op: 'load', yaml })
   const view = mount({ render: () => h(RuntimeTree, { tree: tree.value!, onCommand: send }) })
   return { view, send, session }
@@ -96,7 +96,7 @@ test('slider focus follows the template even with repeated models', async () => 
 })
 
 test('oversized and deep snapshots deactivate stale controls', async () => {
-  const { sendRuntime } = await import('../src/meshine')
+  const { sendRuntime } = await import('../../../bindings/js/index.js')
   const session = new Session()
   try {
     const service = { id: 'files/1', properties: { entries: { type: 'list' } } }
@@ -117,10 +117,10 @@ test('oversized and deep snapshots deactivate stale controls', async () => {
 })
 
 test('a deeply nested result still ends loading', async () => {
-  const { sendRuntime } = await import('../src/meshine')
+  const { sendRuntime } = await import('../../../bindings/js/index.js')
   const session = new Session()
   try {
-    const yaml = readFileSync('../runtime/examples/directory.yaml', 'utf8')
+    const yaml = readFileSync('../../examples/runtime/directory.yaml', 'utf8')
     const service = { id: 'files/1', methods: { list: { args: ['string', 'integer'], result: 'object' } } }
     sendRuntime(session, { op: 'load', yaml, grants: { files: { service, snapshot: {} } } })
     const [call] = sendRuntime(session, { op: 'click', id: 'home' }).calls

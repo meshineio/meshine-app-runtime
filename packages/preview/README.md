@@ -20,6 +20,6 @@ flutter run -d linux
 The fake desktop knows Remote Control's procedures (lock, brightness, mute, media) and keeps
 their state, so a tap shows on the next read. Any other procedure answers null.
 
-Renderer changes in `packages/renderer-dart` show with Flutter's hot reload (`r`). Block
+Renderer changes in `renderers/flutter` show with Flutter's hot reload (`r`). Block
 templates are built into the renderer (`lib/src/blocks.dart`), so a change in `blocks/` needs
 the same change there, then a hot reload.
