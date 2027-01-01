@@ -7,9 +7,15 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    /// Resolve the app's provider, or confirm that the approved one is unchanged.
+    RequestAccess {
+        id: String,
+        capabilities: serde_json::Value,
+    },
     LoadBundle {
         id: String,
         bundle: serde_json::Value,
+        providers: Option<Vec<serde_json::Value>>,
         #[serde(default)]
         grants: BTreeMap<String, Grant>,
     },
@@ -72,6 +78,8 @@ use wasm_bindgen::prelude::*;
 pub struct Session {
     runtime: Option<Runtime>,
     properties: crate::property::Properties,
+    access: Option<crate::access::Access>,
+    provider_mode: bool,
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -101,19 +109,50 @@ impl Session {
 
 impl Session {
     fn execute(&mut self, cmd: Command) -> Result<String, String> {
-        if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
+        if let Command::RequestAccess { id, capabilities } = &cmd {
+            let access = crate::access::Access::resolve(id, capabilities)?;
+            if self.access.as_ref().is_some_and(|a| a != &access) {
+                return Err("The provider changed".into());
+            }
+            let response = json!({"access":access}).to_string();
+            self.access = Some(access);
+            return Ok(response);
+        }
+        let mut routes = None;
+        let cmd = if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
             if self.runtime.is_some() {
                 return Err("Session already loaded".into());
             }
             self.runtime = Some(match cmd {
                 Command::Load { yaml, grants } => Runtime::load_with_services(&yaml, grants)?,
-                Command::LoadBundle { id, bundle, grants } => {
-                    Runtime::load_bundle(&id, bundle, grants)?
+                Command::LoadBundle {
+                    id,
+                    bundle,
+                    grants,
+                    providers: None,
+                } => Runtime::load_bundle(&id, bundle, grants)?,
+                Command::LoadBundle {
+                    id,
+                    bundle,
+                    grants,
+                    providers: Some(providers),
+                } => {
+                    if !grants.is_empty() {
+                        return Err("Choose providers or explicit grants".into());
+                    }
+                    let access = self.access.as_ref().ok_or("Request access first")?;
+                    let (runtime, models) =
+                        crate::bundle::load_properties(&id, bundle, providers, access)?;
+                    self.provider_mode = true;
+                    routes = Some(models);
+                    runtime
                 }
                 _ => unreachable!(),
             });
-            return self.execute(Command::Render);
-        }
+            Command::Render
+        } else {
+            cmd
+        };
         let app = self.runtime.as_mut().ok_or("Load a screen first")?;
         let mut requests = Vec::new();
         let tree = match cmd {
@@ -123,7 +162,9 @@ impl Session {
                 Ok(tree)
             }
             Command::FinishProperty { id, result } => self.properties.finish(app, id, result),
-            Command::Load { .. } | Command::LoadBundle { .. } => unreachable!(),
+            Command::RequestAccess { .. } | Command::Load { .. } | Command::LoadBundle { .. } => {
+                unreachable!()
+            }
             Command::Render => app.render(),
             Command::Click { id } => app.dispatch(&id, "click"),
             Command::Update { name, value } => app.update(&name, value),
@@ -178,6 +219,12 @@ impl Session {
         }
         if let Some(id) = app.screen_id() {
             response["screen_id"] = json!(id);
+        }
+        if self.provider_mode {
+            response["properties_ready"] = json!(app.properties_ready());
+        }
+        if let Some(routes) = routes {
+            response["routes"] = routes;
         }
         Ok(response.to_string())
     }

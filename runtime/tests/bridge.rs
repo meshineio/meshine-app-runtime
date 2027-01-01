@@ -146,3 +146,75 @@ fn property_requests_track_revisions_restarts_and_late_replies() {
     send(&mut s, json!({"op":"disconnect","model":"audio.volume"}));
     assert_eq!(send(&mut s, finish(late, sample)), failed);
 }
+
+#[test]
+fn only_approved_providers_supply_routes() {
+    let mut s = Session::new();
+    let mut load: Value =
+        serde_json::from_str(include_str!("../../integration/properties/load.json")).unwrap();
+    let provider = json!({"capability":"sound","service":{"id":"io.meshine.audio/1","properties":{"volume":{"type":"integer","min":0,"max":100,"writable":true}}},"routes":{"volume":"org.example.sound.volume.property"}});
+    let future = json!({"capability":"lights","service":{"id":"lights/9"},"stream":true});
+    load["providers"] = json!([provider]);
+    assert_eq!(send(&mut s, load.clone())["error"], "Request access first");
+    let access = json!({"op":"request_access","id":"controls","capabilities":[
+        {"id":"controls","enabled":true,"manifest":true,"requires":["sound"],"key_exchange":"com.untrusted.key.exchange"},
+        {"id":"sound","enabled":true,"key_exchange":"org.example.sound.key.exchange"},
+    ]});
+    assert_eq!(
+        send(&mut s, access.clone()),
+        json!({"access":{"capability":"sound","key_exchange":"org.example.sound.key.exchange",
+            "describe":"org.example.sound.runtime.describe"}})
+    );
+    load["bundle"]["providers"] = json!([provider]);
+    load["bundle"]["routes"] = json!({"output.volume":"untrusted"});
+    let mut wrong = provider.clone();
+    wrong["service"]["id"] = json!("io.meshine.audio/2");
+    let mut outside = provider.clone();
+    outside["routes"]["volume"] = json!("org.example.soundtrack.volume.property");
+    for providers in [
+        json!([]),
+        json!([wrong]),
+        json!([outside]),
+        json!([provider, provider]),
+    ] {
+        load["providers"] = providers;
+        assert!(send(&mut s, load.clone())["error"].is_string());
+    }
+    load["providers"] = json!([future, provider]);
+    let response = send(&mut s, load);
+    assert_eq!(
+        response["routes"],
+        json!({"output.volume":{"capability":"sound","route":"org.example.sound.volume.property"}})
+    );
+    assert_eq!(response["tree"]["Slider"]["status"], "Stale");
+    assert_eq!(response["properties_ready"], false);
+    for (sample, ready) in [
+        (json!({"epoch":"a"}), false),
+        (json!({"epoch":"a","revision":1,"value":0}), true),
+    ] {
+        let poll = send(
+            &mut s,
+            json!({"op":"poll_property","model":"output.volume"}),
+        );
+        let done = send(
+            &mut s,
+            json!({"op":"finish_property","id":poll["properties"][0]["id"],"result":sample}),
+        );
+        assert_eq!(done["properties_ready"], ready);
+    }
+
+    // Every later check must resolve to the same provider.
+    assert!(send(&mut s, access.clone())["access"].is_object());
+    for (index, field, value) in [
+        (0, "enabled", json!(false)),
+        (0, "requires", json!(["sound", "files"])),
+        (1, "enabled", json!(false)),
+        (1, "manifest", json!(true)),
+        (1, "key_exchange", json!("org.other.key.exchange")),
+        (1, "key_exchange", json!(".key.exchange")),
+    ] {
+        let mut changed = access.clone();
+        changed["capabilities"][index][field] = value;
+        assert!(send(&mut s, changed)["error"].is_string(), "{field}");
+    }
+}

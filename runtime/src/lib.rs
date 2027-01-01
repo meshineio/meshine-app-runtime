@@ -1,4 +1,5 @@
 //! Synchronous screen runtime for local YAML and host-approved manifests.
+mod access;
 pub mod bridge;
 mod bundle;
 mod component;

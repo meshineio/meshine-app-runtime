@@ -75,3 +75,95 @@ impl Runtime {
         Self::from_screen(screen, grants)
     }
 }
+
+/// A host-approved description received separately from the untrusted bundle.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Provider {
+    capability: String,
+    service: crate::Service,
+    routes: BTreeMap<String, String>,
+}
+
+pub(crate) fn load_properties(
+    app_id: &str,
+    bundle: Value,
+    providers: Vec<Value>,
+    access: &crate::access::Access,
+) -> Result<(Runtime, Value), String> {
+    let uses: BTreeMap<String, String> = serde_json::from_value(
+        bundle
+            .get("uses")
+            .cloned()
+            .ok_or("Missing service requests")?,
+    )
+    .map_err(|_| "Invalid service requests")?;
+    let mut catalog = BTreeMap::new();
+    // Other entries may use shapes this version can't read.
+    for provider in providers {
+        if provider["capability"] != access.capability.as_str() {
+            continue;
+        }
+        let provider: Provider =
+            serde_json::from_value(provider).map_err(|_| "Invalid service provider")?;
+        if catalog
+            .insert(provider.service.id.clone(), provider)
+            .is_some()
+        {
+            return Err("Ambiguous service provider".into());
+        }
+    }
+    let mut grants = BTreeMap::new();
+    let mut routes = serde_json::Map::new();
+    for (alias, id) in uses {
+        let Provider {
+            capability,
+            service,
+            routes: endpoints,
+        } = catalog.remove(&id).ok_or("Missing approved provider")?;
+        if alias.len() > 256
+            || capability.len() > 256
+            || service.properties.is_empty()
+            || routes.len() + service.properties.len() > 256
+            || !service.methods.is_empty()
+            || !service.events.is_empty()
+            || endpoints.len() != service.properties.len()
+        {
+            return Err("Expected a property provider".into());
+        }
+        let mut snapshot = BTreeMap::new();
+        for (name, property) in &service.properties {
+            let route = endpoints
+                .get(name)
+                .filter(|route| access.permits(route))
+                .ok_or("Missing property route in the provider's namespace")?;
+            if !matches!(property.kind, crate::service::Type::Integer)
+                || !property.writable
+                || name.is_empty()
+                || name.contains('.')
+            {
+                return Err("Expected a writable integer property".into());
+            }
+            // Models remain stale until the first revisioned observation.
+            snapshot.insert(
+                name.clone(),
+                crate::Value::Integer(
+                    property
+                        .min
+                        .unwrap_or_else(|| property.max.unwrap_or(0).min(0)),
+                ),
+            );
+            routes.insert(
+                format!("{alias}.{name}"),
+                serde_json::json!({"capability":capability,"route":route}),
+            );
+        }
+        grants.insert(alias, Grant { service, snapshot });
+    }
+    let runtime = Runtime::load_bundle(app_id, bundle, grants)?;
+    routes.retain(|model, _| runtime.screen.bindings.contains_key(model));
+    if routes.len() != runtime.screen.bindings.len() || routes.is_empty() {
+        return Err("Expected bound property controls".into());
+    }
+    Ok((runtime, Value::Object(routes)))
+}

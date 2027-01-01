@@ -39,23 +39,28 @@ func TestRuntimeProperty(t *testing.T) {
 			output, err := cmd.StdoutPipe()
 			require.NoError(t, err)
 			require.NoError(t, cmd.Start())
+			// This test host approves one provider on this isolated desktop.
+			catalog, err := call(t, sessions[1], remotecontrol.ProcedureDescribe, nil)
+			require.NoError(t, err)
+			_, err = fmt.Fprintln(input, string(catalog))
+			require.NoError(t, err)
 			lines := bufio.NewScanner(output)
 			for step := range 3 {
 				require.True(t, lines.Scan())
-				var edit map[string]any
-				require.NoError(t, json.Unmarshal(lines.Bytes(), &edit))
-				var payload any
-				if step == 0 {
-					require.Nil(t, edit)
-				} else {
-					require.NotNil(t, edit)
-					payload = edit
+				var request struct {
+					Capability string
+					Route      string
+					Payload    any
 				}
+				require.NoError(t, json.Unmarshal(lines.Bytes(), &request))
+				require.Equal(t, "audio-volume", request.Capability)
+				require.Equal(t, remotecontrol.ProcedureVolumeProperty, request.Route)
+				require.Equal(t, step == 0, request.Payload == nil)
 				if step == 2 {
 					// A second controller changes the device before the next write arrives.
 					require.NoError(t, audio.SetVolume(25))
 				}
-				reply, err := call(t, sessions[1], remotecontrol.ProcedureVolumeProperty, payload)
+				reply, err := call(t, sessions[1], request.Route, request.Payload)
 				require.NoError(t, err)
 				_, err = fmt.Fprintln(input, string(reply))
 				require.NoError(t, err)
