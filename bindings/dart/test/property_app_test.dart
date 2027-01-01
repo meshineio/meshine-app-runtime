@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -7,11 +8,17 @@ import 'package:meshine_runtime/runtime_session.dart';
 import 'package:test/test.dart';
 
 class _Run {
-  final Map<String, dynamic> fixture = jsonDecode(File('../../integration/properties/app.json').readAsStringSync());
-  Map<String, dynamic> sample = {'epoch': 'a', 'revision': 1, 'value': 20};
+  _Run([this.name = 'app']);
+
+  final String name;
+  late final Map<String, dynamic> fixture = jsonDecode(
+    File('../../integration/properties/$name.json').readAsStringSync(),
+  );
+  late Map<String, dynamic> sample = fixture['sample'] ?? {'epoch': 'a', 'revision': 1, 'value': 20};
   PropertyAppState? state;
   int reads = 0;
   int writes = 0;
+  bool offline = false;
   late final app = PropertyApp(
     id: fixture['id'],
     open: () => RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!)),
@@ -19,9 +26,10 @@ class _Run {
       capabilities: () async => fixture['capabilities'],
       manifest: () async => fixture['manifest'],
       invoke: (keyExchange, procedure, payload) async {
+        if (offline) throw TimeoutException('Timed out');
         expect(keyExchange, 'org.example.climate.key.exchange');
         if (procedure == 'org.example.climate.runtime.describe') return fixture['catalog'];
-        expect(procedure, 'org.example.climate.target.property');
+        expect(procedure, 'org.example.climate.${name == 'status' ? 'status.snapshot' : 'target.property'}');
         if (payload is Map) {
           writes++;
           sample = {'epoch': 'a', 'revision': sample['revision'] + 1, 'value': payload['value']};
@@ -39,6 +47,7 @@ class _Run {
     await pumpEventQueue();
     final consent = state as PropertyConsent;
     expect(consent.capability, 'climate');
+    expect(consent.writable, name == 'app');
     expect(reads, 0);
     consent.allow();
     await pumpEventQueue();
@@ -62,6 +71,40 @@ void main() {
     expect(run.writes, 1);
   });
 
+  test('failures recover until the connection stays down', () async {
+    late void Function() tick;
+    await runZoned(
+      () async {
+        final run = _Run();
+        await run.open();
+        run.offline = true;
+        tick();
+        await pumpEventQueue();
+        expect(run.state, isA<PropertyLoading>());
+        run.offline = false;
+        tick();
+        await pumpEventQueue();
+        expect(run.state, isA<PropertyReady>());
+
+        run.offline = true;
+        for (var i = 0; i < 16; i++) {
+          tick();
+          await pumpEventQueue();
+        }
+        expect(run.state, isA<PropertyLoading>());
+        tick();
+        expect(run.state, isA<PropertyFailed>());
+      },
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, period, callback) {
+          final timer = parent.createPeriodicTimer(zone, const Duration(days: 1), callback);
+          tick = () => callback(timer);
+          return timer;
+        },
+      ),
+    );
+  });
+
   test('closing drops edits and setup still in flight', () async {
     final run = _Run();
     final ready = await run.open();
@@ -76,5 +119,12 @@ void main() {
     early.app.close();
     await pumpEventQueue();
     expect(early.state, isA<PropertyLoading>());
+  });
+
+  test('a read-only service shows its snapshot', () async {
+    final run = _Run('status');
+    final ready = await run.open();
+    expect(ready.tree['Column'][1]['Keyed']['child']['Text'], 'Lab: 21');
+    run.app.close();
   });
 }

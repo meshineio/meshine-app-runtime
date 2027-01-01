@@ -141,10 +141,15 @@ impl Session {
                         return Err("Choose providers or explicit grants".into());
                     }
                     let access = self.access.as_ref().ok_or("Request access first")?;
-                    let (runtime, models) =
+                    let (runtime, models, writable) =
                         crate::bundle::load_properties(&id, bundle, providers, access)?;
                     self.provider_mode = true;
-                    routes = Some(models);
+                    for alias in models.as_object().into_iter().flatten().map(|(key, _)| key) {
+                        if !alias.contains('.') {
+                            self.properties.add_snapshot(alias);
+                        }
+                    }
+                    routes = Some((models, writable));
                     runtime
                 }
                 _ => unreachable!(),
@@ -221,9 +226,11 @@ impl Session {
             response["screen_id"] = json!(id);
         }
         if self.provider_mode {
-            response["properties_ready"] = json!(app.properties_ready());
+            response["properties_ready"] =
+                json!(app.properties_ready() && self.properties.snapshots_ready());
         }
-        if let Some(routes) = routes {
+        if let Some((routes, writable)) = routes {
+            response["writable"] = json!(writable);
             response["routes"] = routes;
         }
         Ok(response.to_string())

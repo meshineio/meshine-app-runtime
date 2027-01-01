@@ -218,3 +218,126 @@ fn only_approved_providers_supply_routes() {
         assert!(send(&mut s, changed)["error"].is_string(), "{field}");
     }
 }
+
+#[test]
+fn read_only_services_poll_one_snapshot() {
+    let mut s = Session::new();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/status.json")).unwrap();
+    send(
+        &mut s,
+        json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
+    );
+    let load = |provider: Value| json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[provider]});
+    let provider = &fixture["catalog"][0];
+    let mut outside = provider.clone();
+    outside["snapshot"] = json!("org.other.status.snapshot");
+    let mut write = provider.clone();
+    write["snapshot"] = json!("org.example.climate.target.property");
+    let mut writable = provider.clone();
+    writable["service"]["properties"]["rooms"]["writable"] = json!(true);
+    for provider in [outside, write, writable] {
+        assert!(send(&mut s, load(provider))["error"].is_string());
+    }
+    let loaded = send(&mut s, load(provider.clone()));
+    assert_eq!(loaded["writable"], false);
+    assert_eq!(loaded["properties_ready"], false);
+    assert_eq!(
+        loaded["routes"]["building"]["route"],
+        "org.example.climate.status.snapshot"
+    );
+    let poll = json!({"op":"poll_property","model":"building"});
+    let finish =
+        |id: &Value, result: Value| json!({"op":"finish_property","id":id,"result":result});
+    let first = send(&mut s, poll.clone());
+    assert!(send(&mut s, poll.clone()).get("properties").is_none());
+    let first = &first["properties"][0]["id"];
+    let partial = send(&mut s, finish(first, json!({"occupied":true})));
+    assert_eq!(partial["properties_ready"], false);
+
+    let next = send(&mut s, poll.clone());
+    let next = &next["properties"][0]["id"];
+    let late = send(&mut s, finish(first, fixture["sample"].clone()));
+    assert_eq!(late["properties_ready"], false);
+    let ready = send(&mut s, finish(next, fixture["sample"].clone()));
+    assert_eq!(ready["properties_ready"], true);
+    assert_eq!(
+        ready["tree"]["Column"][1]["Keyed"]["child"]["Text"],
+        "Lab: 21"
+    );
+
+    let lost = send(&mut s, poll);
+    let lost = send(&mut s, finish(&lost["properties"][0]["id"], Value::Null));
+    assert_eq!(lost["properties_ready"], false);
+}
+
+fn climate(body: Value, provider: Value) -> (Session, Value) {
+    let mut s = Session::new();
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/app.json")).unwrap();
+    fixture["manifest"]["screens"]["main"]["body"] = body;
+    let mut entry = json!({"capability":"climate"});
+    entry
+        .as_object_mut()
+        .unwrap()
+        .extend(provider.as_object().unwrap().clone());
+    send(
+        &mut s,
+        json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
+    );
+    let loaded = send(
+        &mut s,
+        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[entry]}),
+    );
+    (s, loaded)
+}
+
+fn reading(s: &mut Session, model: &str, result: Value) -> Value {
+    let poll = send(s, json!({"op":"poll_property","model":model}));
+    send(
+        s,
+        json!({"op":"finish_property","id":poll["properties"][0]["id"],"result":result}),
+    )
+}
+
+#[test]
+fn displayed_writable_properties_are_read_before_the_screen_is_ready() {
+    let property = json!({"type":"integer","writable":true,"min":0,"max":100});
+    let provider = json!({
+        "service":{"id":"org.example.climate/1","properties":{"target":property,"fan":property,"unused":property}},
+        "routes":{"target":"org.example.climate.target.property","fan":"org.example.climate.fan.property","unused":"org.example.climate.unused.property"}
+    });
+    let text = json!({"type":"text","text":"Fan: {{ room.fan }}%"});
+    let slider = json!({"type":"slider","model":"room.target","min":0,"max":100});
+    let (mut s, loaded) = climate(
+        json!({"type":"column","children":[slider, text]}),
+        provider.clone(),
+    );
+    assert_eq!(loaded["routes"].as_object().unwrap().len(), 2);
+    assert_eq!(loaded["writable"], true);
+    let sample = json!({"epoch":"a","revision":1,"value":40});
+    let partial = reading(&mut s, "room.target", sample.clone());
+    assert_eq!(partial["properties_ready"], false);
+    let ready = reading(&mut s, "room.fan", sample);
+    assert_eq!(ready["properties_ready"], true);
+    assert_eq!(ready["tree"]["Column"][1]["Text"], "Fan: 40%");
+
+    let (_, loaded) = climate(text, provider);
+    assert_eq!(loaded["routes"].as_object().unwrap().len(), 1);
+    assert_eq!(loaded["writable"], false);
+}
+
+#[test]
+fn object_fields_wait_for_the_first_snapshot() {
+    let (mut s, loaded) = climate(
+        json!({"type":"text","text":"{{ room.info.name }}"}),
+        json!({
+            "service":{"id":"org.example.climate/1","properties":{"info":{"type":"object"}}},
+            "snapshot":"org.example.climate.info.snapshot"
+        }),
+    );
+    assert_eq!(loaded["properties_ready"], false);
+    let ready = reading(&mut s, "room", json!({"info":{"name":"Lab"}}));
+    assert_eq!(ready["properties_ready"], true);
+    assert_eq!(ready["tree"]["Text"], "Lab");
+}

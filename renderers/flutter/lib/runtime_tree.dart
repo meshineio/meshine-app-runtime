@@ -57,5 +57,6 @@ class RuntimeTree extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _draw(tree);
+  // Sliders need an ink surface from this Material library, whichever one the host uses.
+  Widget build(BuildContext context) => Material(type: MaterialType.transparency, child: _draw(tree));
 }

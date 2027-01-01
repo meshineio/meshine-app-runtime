@@ -40,11 +40,11 @@ impl Access {
         })
     }
 
-    /// A provider can only route properties to procedures in its own namespace.
-    pub fn permits(&self, route: &str) -> bool {
+    /// A provider can only route to procedures of this kind in its own namespace.
+    pub fn permits(&self, route: &str, kind: &str) -> bool {
         self.key_exchange
             .strip_suffix(KEY_EXCHANGE)
             .and_then(|namespace| route.strip_prefix(namespace))
-            .is_some_and(|rest| rest.starts_with('.') && rest.ends_with(".property"))
+            .is_some_and(|rest| rest.starts_with('.') && rest.ends_with(kind))
     }
 }
