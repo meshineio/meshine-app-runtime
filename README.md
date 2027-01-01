@@ -58,3 +58,7 @@ The counter prints the tree before and after two clicks. Explore
 The shared renderers are opt-in. The isolated daemon integration test reads a real
 [process count](docs/manifest.md#read-only-resource-monitor-pilot) and
 simulates the audio, directory and temperature providers.
+
+The [live Resource Monitor adapters](docs/manifest.md#live-resource-monitor-adapter)
+poll a real isolated daemon in the integration test and feed the same
+YAML screen through WebAssembly and native Dart.
