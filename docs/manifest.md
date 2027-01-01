@@ -36,4 +36,4 @@ body:
 Validate entry references, unique widget IDs, widget properties and service
 members before dispatch. Resolve paths only within the registered bundle.
 The first prototype reads a single [counter screen](../runtime/examples/counter.yaml).
-Component syntax and migration from include blocks remain open.
+See [component syntax](reactivity.md#reusable-components). Migration from include blocks remains open.
