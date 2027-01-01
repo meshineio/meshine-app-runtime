@@ -76,3 +76,15 @@ await example('sensor', 'sensor', { temperature: 19, online: true, stale: false 
   assert.equal(sample(false, 19), 'Offline')
   assert.equal(sample(true, 22), 'Temperature: 22 °C')
 })
+
+const samples = JSON.parse(readFileSync(`${process.env.BUNDLES}/processes.samples`))
+await example('processes', 'processes', samples[0], (tree, send) => {
+  assert.equal(tree.Column[0].Text, `Processes: ${samples[0].total}`)
+  for (const values of samples.slice(1)) {
+    const response = send({ op: 'snapshot', alias: 'processes', values })
+    assert.deepEqual(response.calls, [])
+    assert.deepEqual(response.writes, [])
+    const text = values.online ? `Processes: ${values.total}` : 'Resource Monitor unavailable'
+    assert.deepEqual(response.tree, { Column: [{ Text: text }] })
+  }
+})

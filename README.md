@@ -55,5 +55,6 @@ The counter prints the tree before and after two clicks. Explore
 [bindings and components](docs/reactivity.md), [services](docs/services.md),
 [JavaScript and Dart bindings](docs/bridges.md) and
 [Meshine integration](docs/manifest.md#meshine-registration-today).
-The shared renderers are opt-in. The integration test uses an isolated
-daemon and simulated service providers.
+The shared renderers are opt-in. The isolated daemon integration test reads a real
+[process count](docs/manifest.md#read-only-resource-monitor-pilot) and
+simulates the audio, directory and temperature providers.

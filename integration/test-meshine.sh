@@ -14,6 +14,7 @@ node -e 'const [dest,src]=process.argv.slice(1);require("node:fs").writeFileSync
 cd web
 npm run build:wasm
 node integration/meshine.mjs
+npm exec --offline -- vitest run integration/runtime.spec.ts
 cd ../runtime
 cargo build --locked
 export MESHINE_RUNTIME="$PWD/target/debug/libmeshine_runtime.so"

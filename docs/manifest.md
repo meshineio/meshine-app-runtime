@@ -88,7 +88,23 @@ Meshine Go checkout in `../meshine` or `MESHINE_DIR`, run
 `./integration/test-meshine.sh` from the repository root.
 
 The script uses a Go test overlay and temporary daemon storage. It
-registers, fetches and disables three apps. It replays the fetched
+registers, fetches and disables four apps. It replays the fetched
 manifests through the web adapter, simulates audio, file and sensor
 provider responses, then compares the native Dart and WebAssembly trees,
 errors and effects for every command. It leaves the running daemon alone.
+
+### Read-only Resource Monitor pilot
+
+The [process count screen](../runtime/examples/processes.yaml) reads only
+aggregate data from a [read-only service](../runtime/examples/processes.service.yaml).
+During the integration test, the isolated daemon serves real machine data
+through its encrypted process list API. The test requests the smallest
+page and retains only the total and availability flags. It disables Resource
+Monitor in the temporary daemon, verifies the request fails, then restores
+access and requests a fresh count.
+
+Vue and Flutter replay those samples and check the displayed text across
+all three states. The count disappears while access is unavailable.
+The test removes the temporary samples and traces on exit. It exercises
+discrete reads and permission changes. Continuous subscriptions and
+network reconnection remain outside this pilot.

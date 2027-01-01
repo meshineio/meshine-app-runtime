@@ -1,0 +1,9 @@
+body:
+  type: column
+  children:
+    - type: text
+      if: processes.online
+      text: "Processes: {{ processes.total }}"
+    - type: text
+      if: processes.stale
+      text: Resource Monitor unavailable
