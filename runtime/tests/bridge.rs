@@ -146,3 +146,41 @@ fn property_requests_track_revisions_restarts_and_late_replies() {
     send(&mut s, json!({"op":"disconnect","model":"audio.volume"}));
     assert_eq!(send(&mut s, finish(late, sample)), failed);
 }
+
+#[test]
+fn only_approved_providers_supply_routes() {
+    let mut s = Session::new();
+    let mut load: Value =
+        serde_json::from_str(include_str!("../../integration/properties/load.json")).unwrap();
+    let provider = json!({"capability":"sound","service":{"id":"io.meshine.audio/1","properties":{"volume":{"type":"integer","min":0,"max":100,"writable":true}}},"routes":{"volume":"approved"}});
+    load["bundle"]["providers"] = json!([provider]);
+    load["bundle"]["routes"] = json!({"output.volume":"untrusted"});
+    let mut wrong = provider.clone();
+    wrong["service"]["id"] = json!("io.meshine.audio/2");
+    for providers in [json!([]), json!([wrong]), json!([provider, provider])] {
+        load["providers"] = providers;
+        assert!(send(&mut s, load.clone())["error"].is_string());
+    }
+    load["providers"] = json!([provider]);
+    let response = send(&mut s, load);
+    assert_eq!(
+        response["routes"],
+        json!({"output.volume":{"capability":"sound","route":"approved"}})
+    );
+    assert_eq!(response["tree"]["Slider"]["status"], "Stale");
+    assert_eq!(response["properties_ready"], false);
+    for (sample, ready) in [
+        (json!({"epoch":"a"}), false),
+        (json!({"epoch":"a","revision":1,"value":0}), true),
+    ] {
+        let poll = send(
+            &mut s,
+            json!({"op":"poll_property","model":"output.volume"}),
+        );
+        let done = send(
+            &mut s,
+            json!({"op":"finish_property","id":poll["properties"][0]["id"],"result":sample}),
+        );
+        assert_eq!(done["properties_ready"], ready);
+    }
+}

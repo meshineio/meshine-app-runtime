@@ -103,3 +103,33 @@ without modifying the checkout. JS and Dart send property requests over
 stdio to a test host, which performs encrypted calls through an in-memory
 router against Remote Control with a fake PulseAudio device. Both clients
 verify the initial read, a successful edit and a competing external change.
+
+## Discover slider routes
+
+An authenticated host can pass an approved property catalog as
+`providers` alongside `bundle` in `load_bundle`. Use this instead of
+explicit grants for a screen composed of writable integer controls.
+The provider supplies the service ID and schema, its capability ID and
+opaque property routes. The manifest supplies aliases and versioned IDs
+in `uses`. An alias can differ from the provider name.
+
+For Remote Control the host obtains the catalog from the encrypted
+`com.deskconn.remotecontrol.runtime.describe` procedure. Approve only
+entries whose provider identity, capability, service, property permissions
+and routes are trusted for this app and device. An enabled capability
+alone does not establish authorization. Never copy providers from YAML.
+
+The load response includes routes for bound models. Pass that response
+and an authorized transport callback to `propertyRoutes` in JS or Dart.
+The callback receives the capability, route and payload. Recheck them
+before sending. Poll each model in the returned map. Until its first
+sample arrives, the model is stale and uses a placeholder within its
+declared range. Hide placeholder readings in the host until ready.
+
+The [integration fixture](../integration/properties/load.json) uses
+`output.volume` without embedding a procedure or a service schema. The
+test host approves one provider and verifies the target on every call.
+
+In provider mode each successful response includes `properties_ready`.
+Render the screen only while this is true. A malformed first reply leaves
+the screen unready, as does losing a previously confirmed binding.

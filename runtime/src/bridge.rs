@@ -10,6 +10,7 @@ enum Command {
     LoadBundle {
         id: String,
         bundle: serde_json::Value,
+        providers: Option<Vec<crate::bundle::Provider>>,
         #[serde(default)]
         grants: BTreeMap<String, Grant>,
     },
@@ -72,6 +73,7 @@ use wasm_bindgen::prelude::*;
 pub struct Session {
     runtime: Option<Runtime>,
     properties: crate::property::Properties,
+    provider_mode: bool,
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
@@ -101,19 +103,39 @@ impl Session {
 
 impl Session {
     fn execute(&mut self, cmd: Command) -> Result<String, String> {
-        if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
+        let mut routes = None;
+        let cmd = if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
             if self.runtime.is_some() {
                 return Err("Session already loaded".into());
             }
             self.runtime = Some(match cmd {
                 Command::Load { yaml, grants } => Runtime::load_with_services(&yaml, grants)?,
-                Command::LoadBundle { id, bundle, grants } => {
-                    Runtime::load_bundle(&id, bundle, grants)?
+                Command::LoadBundle {
+                    id,
+                    bundle,
+                    grants,
+                    providers: None,
+                } => Runtime::load_bundle(&id, bundle, grants)?,
+                Command::LoadBundle {
+                    id,
+                    bundle,
+                    grants,
+                    providers: Some(providers),
+                } => {
+                    if !grants.is_empty() {
+                        return Err("Choose providers or explicit grants".into());
+                    }
+                    let (runtime, models) = crate::bundle::load_properties(&id, bundle, providers)?;
+                    self.provider_mode = true;
+                    routes = Some(models);
+                    runtime
                 }
                 _ => unreachable!(),
             });
-            return self.execute(Command::Render);
-        }
+            Command::Render
+        } else {
+            cmd
+        };
         let app = self.runtime.as_mut().ok_or("Load a screen first")?;
         let mut requests = Vec::new();
         let tree = match cmd {
@@ -178,6 +200,12 @@ impl Session {
         }
         if let Some(id) = app.screen_id() {
             response["screen_id"] = json!(id);
+        }
+        if self.provider_mode {
+            response["properties_ready"] = json!(app.properties_ready());
+        }
+        if let Some(routes) = routes {
+            response["routes"] = routes;
         }
         Ok(response.to_string())
     }

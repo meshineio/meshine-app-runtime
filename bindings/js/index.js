@@ -36,3 +36,8 @@ export async function completeProperty({ id, model, payload }, routes) {
   }
   return { op: 'finish_property', id, result }
 }
+
+export function propertyRoutes(response, invoke) {
+  return new Map(Object.entries(response.routes).map(([model, { capability, route }]) =>
+    [model, payload => invoke(capability, route, payload)]))
+}

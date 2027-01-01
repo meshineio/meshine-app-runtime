@@ -6,15 +6,14 @@ import 'package:meshine_runtime/runtime_session.dart';
 
 Future<void> main() async {
   final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
-  const model = 'audio.volume';
-  final routes = {
-    model: (Map<String, dynamic>? payload) async {
-      stdout.writeln(jsonEncode(payload));
-      return jsonDecode(stdin.readLineSync()!);
-    },
-  };
   try {
-    session.send(jsonDecode(File('integration/properties/load.json').readAsStringSync()));
+    final load = jsonDecode(File('integration/properties/load.json').readAsStringSync());
+    load['providers'] = jsonDecode(stdin.readLineSync()!);
+    final routes = propertyRoutes(session.send(load), (capability, route, payload) async {
+      stdout.writeln(jsonEncode({'capability': capability, 'route': route, 'payload': payload}));
+      return jsonDecode(stdin.readLineSync()!);
+    });
+    final model = routes.keys.single;
     for (final (value, expected) in [(null, 50), (75, 75), (90, 25)]) {
       final response = session.send(
         value == null ? {'op': 'poll_property', 'model': model} : {'op': 'edit', 'model': model, 'value': value},

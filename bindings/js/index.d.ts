@@ -8,3 +8,8 @@ export function completeProperty(
   request: { id: number; model: string; payload: PropertyEdit | null },
   routes: ReadonlyMap<string, (payload: PropertyEdit | null) => Promise<unknown>>,
 ): Promise<{ op: 'finish_property'; id: number; result: unknown }>
+
+export function propertyRoutes(
+  response: { routes: Record<string, { capability: string; route: string }> },
+  invoke: (capability: string, route: string, payload: PropertyEdit | null) => Promise<unknown>,
+): Map<string, (payload: PropertyEdit | null) => Promise<unknown>>
