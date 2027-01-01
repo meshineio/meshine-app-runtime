@@ -42,3 +42,14 @@ See [`examples/`](examples) for complete apps, and [`blocks/`](blocks) for each 
 
 See the [v0.1 design](docs/architecture.md) for the proposed shared core.
 The existing Vue and Flutter clients still use the format above.
+
+Run the local counter from the repository root.
+
+```sh
+cd runtime
+cargo run --example counter
+cargo test
+```
+
+The example prints the resolved tree before and after two clicks. It accepts
+trusted local screens only. Remote bundles and service calls are future work.
