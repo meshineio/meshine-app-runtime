@@ -1,0 +1,21 @@
+state:
+  total: 0
+  items:
+    - { id: Apple, name: Apple, price: 3, available: true }
+    - { id: Pear, name: Pear, price: 2, available: true }
+body:
+  type: column
+  children:
+    - type: text
+      text: "Total: {{ total }}"
+    - type: button
+      for: item in items
+      key: item.id
+      if: item.available
+      id: add
+      text: "Add {{ item.name }}"
+      on:
+        click: total += item.price
+    - type: text
+      if: total >= 5
+      text: Free delivery
