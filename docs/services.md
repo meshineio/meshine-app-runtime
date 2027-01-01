@@ -6,6 +6,42 @@ Include types, ranges, units and writability. A manifest requests access.
 Only the host supplies approved capabilities. Local and mock providers can
 implement the same contract.
 
+## Rust prototype
+
+The host resolves manifest aliases against approved service IDs such as
+`io.meshine.files/1`. It passes a map of aliases to `Grant` values into
+`Runtime::load_with_services`. Each grant contains a versioned
+[description](../runtime/examples/files.service.yaml) and a complete
+snapshot. The host checks the requested version and permissions. The core
+checks the ID format, property names, types and integer ranges.
+
+The [file browser](../runtime/examples/files.yaml) uses ordinary bindings.
+
+```yaml
+- type: button
+  for: file in files.entries
+  key: file.path
+  id: open
+  text: "{{ file.name }}"
+  on:
+    click: files.open(file.path)
+```
+
+After dispatch, the host drains `Runtime::take_calls()` once and routes
+each call by alias and method. Rendering alone never queues a call.
+Arguments currently support scalar expressions. The host supplies new
+property values through `Runtime::snapshot`. A rejected snapshot leaves
+the previous screen and handlers intact. Lists and objects are checked
+at the top level. Row fields are resolved when rendered.
+
+Transient events have a name and payload type. Providers can validate
+payloads with `Service::check_event`. Screen event handlers, property
+writes and asynchronous results are outside this prototype. The write
+sequence below describes planned behavior.
+
+Run `cargo test --test services` in `runtime/` to exercise the
+[mock provider](../runtime/tests/services.rs) without a network connection.
+
 ## Example write sequence
 
 1. A slider reads volume 20 at revision 4.

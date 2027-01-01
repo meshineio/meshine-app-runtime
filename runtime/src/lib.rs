@@ -1,10 +1,12 @@
 //! Synchronous runtime prototype for trusted local screens.
+pub mod service;
 use serde::Deserialize;
+use service::{Call, Grant, Service};
 use std::collections::{BTreeMap, BTreeSet};
 
 type State = BTreeMap<String, Value>;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
     Integer(i64),
@@ -31,6 +33,8 @@ struct ProgressBindings {
 struct Screen {
     #[serde(default)]
     state: State,
+    #[serde(skip)]
+    services: BTreeMap<String, Service>,
     body: Widget,
 }
 
@@ -90,27 +94,66 @@ pub enum Node {
     },
 }
 
-struct Increment {
-    target: String,
-    amount: i64,
-    disabled: bool,
+enum Action {
+    Increment { target: String, amount: i64 },
+    Call(Call),
 }
 
-type Clicks = BTreeMap<String, Increment>;
+type Clicks = BTreeMap<String, (bool, Action)>;
 
 pub struct Runtime {
     screen: Screen,
     clicks: Clicks,
+    calls: Vec<Call>,
 }
 
 #[derive(Clone)]
 struct Scope<'a> {
     state: &'a State,
+    services: &'a BTreeMap<String, Service>,
     locals: Vec<(&'a str, &'a Value)>,
     prefix: String,
 }
 
 impl Scope<'_> {
+    fn action(&self, text: &str) -> Result<Action, String> {
+        if let Some((target, amount)) = text.split_once("+=") {
+            let target = target.trim();
+            if !matches!(self.state.get(target), Some(Value::Integer(_))) {
+                return Err(format!("Expected integer state '{target}'"));
+            }
+            return Ok(Action::Increment {
+                target: target.into(),
+                amount: integer(self, amount)?,
+            });
+        }
+        let (path, args) = text
+            .strip_suffix(')')
+            .and_then(|s| s.split_once('('))
+            .ok_or_else(|| format!("Invalid action '{text}'"))?;
+        let (alias, method) = path
+            .split_once('.')
+            .ok_or_else(|| format!("Expected service method '{path}'"))?;
+        let spec = self
+            .services
+            .get(alias)
+            .and_then(|s| s.methods.get(method))
+            .ok_or_else(|| format!("Unknown method '{path}'"))?;
+        let args = if args.trim().is_empty() {
+            Vec::new()
+        } else {
+            args.split(',')
+                .map(|arg| evaluate(self, arg))
+                .collect::<Result<_, _>>()?
+        };
+        spec.check_args(&args).map_err(|e| format!("{path}: {e}"))?;
+        Ok(Action::Call(Call {
+            alias: alias.into(),
+            method: method.into(),
+            args,
+        }))
+    }
+
     fn lookup(&self, path: &str) -> Result<&Value, String> {
         let mut parts = path.trim().split('.');
         let name = parts.next().unwrap();
@@ -274,20 +317,8 @@ impl Kind {
                     .disabled
                     .as_deref()
                     .map_or(Ok(false), |expr| boolean(scope, expr))?;
-                let (target, amount) = on
-                    .click
-                    .split_once("+=")
-                    .ok_or_else(|| format!("Expected += for button '{id}'"))?;
-                let target = target.trim();
-                if !matches!(scope.state.get(target), Some(Value::Integer(_))) {
-                    return Err(format!("Expected integer state '{target}'"));
-                }
-                let action = Increment {
-                    target: target.into(),
-                    amount: integer(scope, amount)?,
-                    disabled,
-                };
-                if clicks.insert(id.clone(), action).is_some() {
+                let action = scope.action(on.click.trim())?;
+                if clicks.insert(id.clone(), (disabled, action)).is_some() {
                     return Err(format!("Duplicate button ID '{id}'"));
                 }
                 Node::Button {
@@ -304,6 +335,7 @@ impl Screen {
     fn resolve(&self) -> Result<(Node, Clicks), String> {
         let scope = Scope {
             state: &self.state,
+            services: &self.services,
             locals: Vec::new(),
             prefix: String::new(),
         };
@@ -322,9 +354,51 @@ impl Screen {
 
 impl Runtime {
     pub fn load(yaml: &str) -> Result<Self, String> {
-        let screen: Screen = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+        Self::load_with_services(yaml, BTreeMap::new())
+    }
+
+    pub fn load_with_services(yaml: &str, grants: BTreeMap<String, Grant>) -> Result<Self, String> {
+        let mut screen: Screen = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
+        for (alias, Grant { service, snapshot }) in grants {
+            if alias.trim().is_empty() || alias.contains('.') || screen.state.contains_key(&alias) {
+                return Err(format!("Invalid or conflicting service alias '{alias}'"));
+            }
+            if !service.id.rsplit_once('/').is_some_and(|(name, version)| {
+                !name.is_empty() && version.parse::<u32>().is_ok_and(|v| v > 0)
+            }) {
+                return Err(format!(
+                    "Expected a versioned service ID, got '{}'",
+                    service.id
+                ));
+            }
+            service.check_snapshot(&snapshot)?;
+            screen.state.insert(alias.clone(), Value::Object(snapshot));
+            screen.services.insert(alias, service);
+        }
         let (_, clicks) = screen.resolve()?;
-        Ok(Self { screen, clicks })
+        Ok(Self {
+            screen,
+            clicks,
+            calls: Vec::new(),
+        })
+    }
+
+    pub fn take_calls(&mut self) -> Vec<Call> {
+        std::mem::take(&mut self.calls)
+    }
+
+    pub fn snapshot(
+        &mut self,
+        alias: &str,
+        values: BTreeMap<String, Value>,
+    ) -> Result<Node, String> {
+        let service = self
+            .screen
+            .services
+            .get(alias)
+            .ok_or_else(|| format!("Unknown service '{alias}'"))?;
+        service.check_snapshot(&values)?;
+        self.replace(alias, Value::Object(values))
     }
 
     pub fn render(&self) -> Result<Node, String> {
@@ -333,6 +407,13 @@ impl Runtime {
 
     /// Replace one state value and commit only if the screen still renders.
     pub fn update(&mut self, name: &str, value: Value) -> Result<Node, String> {
+        if self.screen.services.contains_key(name) {
+            return Err(format!("Use a service snapshot for '{name}'"));
+        }
+        self.replace(name, value)
+    }
+
+    fn replace(&mut self, name: &str, value: Value) -> Result<Node, String> {
         let slot = self
             .screen
             .state
@@ -358,19 +439,26 @@ impl Runtime {
         if event != "click" {
             return Err(format!("Unsupported event '{event}'"));
         }
-        let action = self
+        let (disabled, action) = self
             .clicks
             .get(id)
             .ok_or_else(|| format!("Unknown button '{id}'"))?;
-        if action.disabled {
+        if *disabled {
             return Err(format!("Button '{id}' is disabled"));
         }
-        let Some(Value::Integer(current)) = self.screen.state.get(&action.target) else {
-            return Err(format!("Expected integer state '{}'", action.target));
-        };
-        let next = current
-            .checked_add(action.amount)
-            .ok_or("Integer overflow")?;
-        self.update(&action.target.clone(), Value::Integer(next))
+        match action {
+            Action::Call(call) => {
+                let tree = self.render()?;
+                self.calls.push(call.clone());
+                Ok(tree)
+            }
+            Action::Increment { target, amount } => {
+                let Some(Value::Integer(current)) = self.screen.state.get(target) else {
+                    return Err(format!("Expected integer state '{target}'"));
+                };
+                let next = current.checked_add(*amount).ok_or("Integer overflow")?;
+                self.update(&target.clone(), Value::Integer(next))
+            }
+        }
     }
 }
