@@ -56,3 +56,11 @@ cd packages/renderer-dart
 flutter pub get
 flutter test integration
 ```
+
+## Flutter
+
+Import `package:app_engine/runtime_tree.dart` and render
+`RuntimeTree(tree: response['tree'], onCommand: send)`. The parent sends
+commands to the session and updates the tree in response. Keyed rows use
+Flutter value keys. The [widget tests](../packages/renderer-dart/integration/tree_test.dart)
+exercise the native bridge with real Rust screens.
