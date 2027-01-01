@@ -106,13 +106,14 @@ impl Service {
 }
 
 /// One approved service and its initial property values.
+#[derive(Deserialize)]
 pub struct Grant {
     pub service: Service,
     pub snapshot: BTreeMap<String, Value>,
 }
 
 /// A request addressed by the alias in the host's grant table.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Call {
     pub id: u64,
     pub alias: String,

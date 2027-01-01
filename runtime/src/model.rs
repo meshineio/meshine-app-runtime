@@ -1,6 +1,6 @@
 use crate::{Node, Runtime, Value};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub enum Status {
     Stale,
     Ready,
@@ -8,7 +8,7 @@ pub enum Status {
     Error(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Write {
     pub id: u64,
     pub model: String,
@@ -130,22 +130,31 @@ impl Runtime {
         self.commit_binding(model, b)
     }
 
+    fn pending_model(&self, id: u64) -> Option<String> {
+        self.screen
+            .bindings
+            .iter()
+            .find(|(_, b)| b.pending.as_ref().is_some_and(|w| w.id == id))
+            .map(|(name, _)| name.clone())
+    }
+
+    pub(crate) fn invalidate_write(&mut self, id: u64) -> Result<Node, String> {
+        match self.pending_model(id) {
+            Some(model) => self.disconnect(&model),
+            None => self.render(),
+        }
+    }
+
     /// A successful response carries the provider's actual value and revision.
     pub fn finish_write(
         &mut self,
         id: u64,
         result: Result<(i64, u64), String>,
     ) -> Result<Node, String> {
-        let Some((model, b)) = self
-            .screen
-            .bindings
-            .iter()
-            .find(|(_, b)| b.pending.as_ref().is_some_and(|w| w.id == id))
-        else {
+        let Some(model) = self.pending_model(id) else {
             return self.render();
         };
-        let model = model.clone();
-        let mut b = b.clone();
+        let mut b = self.binding(&model)?;
         let write = b.pending.take().unwrap();
         match result {
             Ok((value, revision)) => {
