@@ -1,0 +1,13 @@
+{
+  "op": "load",
+  "yaml": "body: {type: slider, model: audio.volume, min: 0, max: 100}",
+  "grants": {
+    "audio": {
+      "service": {
+        "id": "io.meshine.audio/1",
+        "properties": { "volume": { "type": "integer", "writable": true, "min": 0, "max": 100 } }
+      },
+      "snapshot": { "volume": 0 }
+    }
+  }
+}

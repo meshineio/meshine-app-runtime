@@ -94,3 +94,12 @@ stale. A definite refusal can return `{"rejected":true}`. Transport failures
 and malformed replies disable editing until a fresh poll. Duplicate polls
 are suppressed while a request is pending. A new epoch drops queued edits.
 Late replies after disconnect are ignored. The host owns the polling timer.
+
+Run `integration/properties/test.sh` on Linux with the Remote Control
+checkout containing the revisioned provider in `../meshine-remote-control`
+(or set `REMOTE_CONTROL_DIR`). Use its matching native XConn SDK and the
+usual Rust, WASM and Dart build tools. The test overlays a Go test file
+without modifying the checkout. JS and Dart send property requests over
+stdio to a test host, which performs encrypted calls through an in-memory
+router against Remote Control with a fake PulseAudio device. Both clients
+verify the initial read, a successful edit and a competing external change.
