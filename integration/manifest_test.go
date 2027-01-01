@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xconnio/deskconn/internal/common"
 	"github.com/xconnio/deskconn/internal/userd"
+	"github.com/xconnio/xconn/bindings/go"
 )
 
 func TestRuntimeBundles(t *testing.T) {
@@ -18,7 +19,7 @@ func TestRuntimeBundles(t *testing.T) {
 	daemon := userd.NewDeskconn(false, t.TempDir())
 	require.NoError(t, daemon.Register(callee))
 	for _, item := range []struct{ screen, alias string }{
-		{"volume", "audio"}, {"directory", "files"}, {"sensor", "sensor"},
+		{"volume", "audio"}, {"directory", "files"}, {"sensor", "sensor"}, {"processes", "processes"},
 	} {
 		id := "runtime-" + item.screen
 		screen, err := os.ReadFile(filepath.Join(os.Getenv("EXAMPLES"), item.screen+".yaml"))
@@ -36,7 +37,39 @@ uses: {%s: io.meshine.%s/1}
 		data, err := json.Marshal(resolved)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("BUNDLES"), id+".json"), data, 0600))
+		if item.screen == "processes" {
+			recordProcessSamples(t, caller)
+		}
 		require.NoError(t, setApp(caller, id, false))
 		require.ErrorContains(t, caller.Call(common.ProcedureManifestGet).Args(id).Send().Err, "disabled")
 	}
+
+}
+
+func recordProcessSamples(t *testing.T, caller *xconn.Session) {
+	t.Helper()
+	// Read through the daemon's encrypted API. Do not persist process details.
+	type sample struct {
+		Total  int  `json:"total"`
+		Online bool `json:"online"`
+		Stale  bool `json:"stale"`
+	}
+	var samples []sample
+	for _, enabled := range []bool{true, false, true} {
+		require.NoError(t, setApp(caller, "resource-monitor", enabled))
+		var page struct {
+			Total int `json:"total"`
+		}
+		err := appCall(caller, common.ProcedureProcessList, common.ProcessListArgs{Limit: 1}, &page)
+		if enabled {
+			require.NoError(t, err)
+			require.Positive(t, page.Total)
+		} else {
+			require.Error(t, err)
+		}
+		samples = append(samples, sample{Total: page.Total, Online: err == nil, Stale: err != nil})
+	}
+	data, err := json.Marshal(samples)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("BUNDLES"), "processes.samples"), data, 0600))
 }

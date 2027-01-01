@@ -4,12 +4,33 @@ import 'dart:io';
 
 import 'package:app_engine/meshine.dart';
 import 'package:app_engine/runtime_session.dart';
+import 'package:app_engine/runtime_tree.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final directory = Platform.environment['BUNDLES'];
   if (directory != null) {
-    for (final name in ['volume', 'directory', 'sensor']) {
+    testWidgets('process count disappears when access is revoked and returns after recovery', (tester) async {
+      final samples = jsonDecode(File('$directory/processes.samples').readAsStringSync()) as List;
+      final trace = jsonDecode(File('$directory/processes.trace').readAsStringSync()) as List;
+      final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
+      addTearDown(session.dispose);
+      final steps = trace.where((pair) => pair[1]['tree'] != null).toList();
+      expect(steps.length, samples.length);
+      for (var i = 0; i < steps.length; i++) {
+        final response = session.send(steps[i][0]);
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: RuntimeTree(tree: response['tree'], onCommand: (_) => fail('Read-only view emitted a command')),
+          ),
+        );
+        final expected = i == 1 ? 'Resource Monitor unavailable' : 'Processes: ${samples[i]['total']}';
+        expect(tester.widget<Text>(find.byType(Text)).data, expected);
+      }
+    });
+    for (final name in ['volume', 'directory', 'sensor', 'processes']) {
       test('native and WebAssembly agree on $name trees and effects', () {
         final session = RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!));
         addTearDown(session.dispose);

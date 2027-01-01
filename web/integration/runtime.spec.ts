@@ -132,3 +132,22 @@ test('a deeply nested result still ends loading', async () => {
     session.free()
   }
 })
+
+if (process.env.BUNDLES) {
+  test('process count disappears when access is revoked and returns after recovery', async () => {
+    const read = (ext: string) => JSON.parse(readFileSync(`${process.env.BUNDLES}/processes.${ext}`, 'utf8'))
+    const samples = read('samples')
+    const steps = read('trace').filter(([, response]: [object, { tree?: RuntimeNode }]) => response.tree)
+    const view = mount(RuntimeTree, { props: { tree: { Column: [] } } })
+    try {
+      expect(steps).toHaveLength(3)
+      for (const [i, [, response]] of steps.entries()) {
+        await view.setProps({ tree: response.tree })
+        expect(view.text()).toBe(i === 1 ? 'Resource Monitor unavailable' : `Processes: ${samples[i].total}`)
+      }
+      expect(view.emitted('command')).toBeUndefined()
+    } finally {
+      view.unmount()
+    }
+  })
+}
