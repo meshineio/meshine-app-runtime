@@ -35,8 +35,7 @@ the previous screen and handlers intact. Lists and objects are checked
 at the top level. Row fields are resolved when rendered.
 
 Transient events have a name and payload type. Providers can validate
-payloads with `Service::check_event`. Screen event handlers and asynchronous
-method results are outside this prototype.
+payloads with `Service::check_event`. Screen event handlers are outside this prototype.
 
 Run `cargo test --test services` in `runtime/` to exercise the
 [mock provider](../runtime/tests/services.rs) without a network connection.
@@ -91,9 +90,48 @@ exercises the host boundary with simulated provider responses in
    Ignore older revisions. A successful acknowledgement must identify
    the resulting revision so delayed snapshots cannot undo the edit.
 
-## Planned method results
+## Asynchronous method results
 
-Methods have request IDs, arguments and success or failure results.
-Never replay calls automatically on reconnect. For a paged directory
-listing, ignore late results after navigation. Decide how screens declare
-result handling by prototyping that example.
+The [directory browser](../runtime/examples/directory.yaml) assigns the
+result of [a listing request](../runtime/examples/directory.service.yaml)
+to a local variable. The initial value gives the screen data to render
+before the first click.
+
+```yaml
+state:
+  root: /
+  page: { path: /, entries: [], next: 0, more: false }
+body:
+  type: column
+  children:
+    - type: button
+      id: home
+      text: Home
+      on:
+        click: page = files.list(root, 0)
+    - type: text
+      if: loading(page)
+      text: Loading…
+    - type: text
+      if: failed(page)
+      text: "{{ error(page) }}"
+```
+
+The host drains `take_calls()` and returns each assigned result to the
+same runtime with `finish_call(call.id, Ok(value))` or
+`finish_call(call.id, Err(message))`. Use a display-safe message. The runtime caps provider errors at 1024 bytes. On
+disconnect, report failures for outstanding calls. The runtime never
+replays calls. Calls without an assignment keep their existing behavior
+and have no result state.
+
+A target must be a top-level local variable matching the method's declared
+result type. Its previous value stays visible during loading and on failure.
+A result that fails type checking or rendering also sets the error state.
+Retrying clears the error. A successful result replaces the entire value.
+
+Only the latest request per target can commit. The Next button requests
+`page = files.list(page.path, page.next)`. Opening a directory requests
+`page = files.list(entry.path, 0)` and supersedes pending paging. A direct
+local update to the same target also invalidates pending results.
+Other targets remain independent. The host may still execute a superseded
+call, so this rule only controls which results appear on screen.

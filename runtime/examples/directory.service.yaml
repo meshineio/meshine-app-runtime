@@ -1,0 +1,3 @@
+id: io.meshine.files/1
+methods:
+  list: { args: [string, integer], result: object }

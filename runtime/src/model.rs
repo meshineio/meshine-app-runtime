@@ -161,7 +161,7 @@ impl Runtime {
             }
             Err(error) => {
                 b.queued = None;
-                b.error = Some(error);
+                b.error = Some(crate::display_error(error));
             }
         }
         // A completion is final even when its new value fails to render.
