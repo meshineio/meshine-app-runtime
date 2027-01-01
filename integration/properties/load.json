@@ -1,13 +1,15 @@
 {
-  "op": "load",
-  "yaml": "body: {type: slider, model: audio.volume, min: 0, max: 100}",
-  "grants": {
-    "audio": {
-      "service": {
-        "id": "io.meshine.audio/1",
-        "properties": { "volume": { "type": "integer", "writable": true, "min": 0, "max": 100 } }
-      },
-      "snapshot": { "volume": 0 }
+  "op": "load_bundle",
+  "id": "controls",
+  "bundle": {
+    "app": {"id": "controls"},
+    "uses": {"output": "io.meshine.audio/1"},
+    "entry_screen": "main",
+    "screens": {
+      "main": {
+        "id": "main",
+        "body": {"type": "slider", "model": "output.volume", "min": 0, "max": 100}
+      }
     }
   }
 }

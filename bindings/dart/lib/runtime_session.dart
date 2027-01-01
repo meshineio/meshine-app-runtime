@@ -94,3 +94,13 @@ Future<Map<String, dynamic>> completeProperty(
   }
   return {'op': 'finish_property', 'id': request['id'], 'result': result};
 }
+
+Map<String, Future<Object?> Function(Map<String, dynamic>?)> propertyRoutes(
+  Map<String, dynamic> response,
+  Future<Object?> Function(String capability, String route, Map<String, dynamic>? payload) invoke,
+) {
+  final routes = response['routes'] as Map<String, dynamic>;
+  return routes.map(
+    (model, target) => MapEntry(model, (payload) => invoke(target['capability'], target['route'], payload)),
+  );
+}

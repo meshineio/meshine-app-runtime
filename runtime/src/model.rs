@@ -88,6 +88,13 @@ impl Node {
 }
 
 impl Runtime {
+    pub(crate) fn properties_ready(&self) -> bool {
+        self.screen
+            .bindings
+            .values()
+            .all(|binding| binding.revision.is_some())
+    }
+
     pub fn take_writes(&mut self) -> Vec<Write> {
         std::mem::take(&mut self.writes)
     }
