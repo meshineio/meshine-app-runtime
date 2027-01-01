@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
+    "audio": "npm --prefix ../../bindings/js run build && vite ../../ --open /renderers/vue/audio/",
     "test:wasm": "npm --prefix ../../bindings/js test",
     "test:runtime": "npm run test:wasm && vitest run integration",
     "test": "vitest run test/",

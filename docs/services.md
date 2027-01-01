@@ -139,3 +139,19 @@ Only the latest request per target can commit. The Next button requests
 local update to the same target also invalidates pending results.
 Other targets remain independent. The host may still execute a superseded
 call, so this rule only controls which results appear on screen.
+
+## Try Audio Control in a browser
+
+With the Vue dependencies and WASM build tools installed, run
+`npm run audio` from `renderers/vue`. The [screen](../renderers/vue/audio/main.yaml)
+uses the shared Rust runtime. A simulated desktop delays each volume write
+by 600 ms. It never changes system audio.
+
+Drag the top slider rapidly and toggle mute. The latest edit stays visible
+while the desktop catches up. Move the desktop slider during a pending
+write to force a revision conflict. You should see the desktop value and
+an error. A new edit clears the error. The checkbox simulates rejection.
+
+Mute uses a method and a Boolean snapshot because the current two-way
+binding supports integers only. The simulated mixer supplies the revisions
+a real desktop provider would need to implement.

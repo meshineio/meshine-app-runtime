@@ -1,0 +1,17 @@
+body:
+  type: column
+  children:
+    - type: text
+      text: "Volume: {{ audio.volume }}%"
+    - type: slider
+      model: audio.volume
+      min: 0
+      max: 100
+    - type: button
+      id: mute
+      text: Toggle mute
+      on:
+        click: audio.toggleMute()
+    - type: text
+      if: audio.muted
+      text: Sound is muted
