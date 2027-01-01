@@ -1,0 +1,33 @@
+# Runtime bindings
+
+Both clients send JSON commands to a session that owns one Rust runtime.
+Load once with `{ "op": "load", "yaml": "..." }` and optional host grants.
+Each grant contains a service description and snapshot. A successful command
+returns `tree`, `calls` and `writes`. Deliver effects once. A failed command
+returns `error`. Use integers within JavaScript's safe integer range across
+clients. See the [commands](../runtime/src/bridge.rs) and the shared
+[counter trace](../runtime/fixtures/counter.json).
+
+Commands use integer JSON numbers. Null and floating-point method results
+fail the assigned request. Malformed write confirmations require a new
+subscription. Return completions only to their originating session. If a
+payload cannot be encoded or exceeds the host limit, send a small
+`{"Err":"Result unavailable"}` for the same call ID instead.
+
+## JavaScript
+
+Install the Rust target with `rustup target add wasm32-unknown-unknown`
+and the matching CLI with `cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
+In `web/`, run `npm run test:wasm` to build and test the browser module in Node.
+
+```js
+import init, { Session } from './dist/runtime/meshine_runtime.js'
+await init()
+const session = new Session()
+try {
+  const response = JSON.parse(session.send(JSON.stringify({ op: 'load', yaml })))
+  console.log(response)
+} finally {
+  session.free()
+}
+```

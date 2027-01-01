@@ -1,0 +1,6 @@
+[
+  [{"op":"render"}, {"Column":[{"Text":"Count: 0"},{"Button":{"id":"increment","text":"Increment","disabled":false}}]}],
+  [{"op":"click","id":"increment"}, {"Column":[{"Text":"Count: 1"},{"Button":{"id":"increment","text":"Increment","disabled":false}}]}],
+  [{"op":"click","id":"missing"}, "Unknown button 'missing'"],
+  [{"op":"click","id":"increment"}, {"Column":[{"Text":"Count: 2"},{"Button":{"id":"increment","text":"Increment","disabled":false}}]}]
+]

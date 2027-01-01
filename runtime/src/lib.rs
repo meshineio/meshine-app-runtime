@@ -1,4 +1,5 @@
 //! Synchronous runtime prototype for trusted local screens.
+pub mod bridge;
 mod component;
 mod model;
 pub mod service;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 type State = BTreeMap<String, Value>;
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
 #[serde(untagged)]
 pub enum Value {
     Integer(i64),
@@ -108,7 +109,7 @@ struct Events {
     click: String,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Node {
     Column(Vec<Node>),
     Keyed {
