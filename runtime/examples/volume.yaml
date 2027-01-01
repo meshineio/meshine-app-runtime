@@ -1,0 +1,9 @@
+body:
+  type: column
+  children:
+    - type: slider
+      model: audio.volume
+      min: 0
+      max: 100
+    - type: text
+      text: "Volume: {{ audio.volume }}%"

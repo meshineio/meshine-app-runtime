@@ -35,12 +35,51 @@ the previous screen and handlers intact. Lists and objects are checked
 at the top level. Row fields are resolved when rendered.
 
 Transient events have a name and payload type. Providers can validate
-payloads with `Service::check_event`. Screen event handlers, property
-writes and asynchronous results are outside this prototype. The write
-sequence below describes planned behavior.
+payloads with `Service::check_event`. Screen event handlers and asynchronous
+method results are outside this prototype.
 
 Run `cargo test --test services` in `runtime/` to exercise the
 [mock provider](../runtime/tests/services.rs) without a network connection.
+
+## Two-way integer bindings
+
+The [volume screen](../runtime/examples/volume.yaml) uses a writable
+integer from the [audio description](../runtime/examples/audio.service.yaml).
+
+```yaml
+type: slider
+model: audio.volume
+min: 0
+max: 100
+```
+
+The host renders the initial value as stale and disables editing until
+`observe("audio.volume", 20, 4)` supplies a value and revision. Use
+`observe` for subsequent updates to any property referenced by a slider.
+Unversioned service snapshots still update other properties.
+
+Pass slider input to `edit(model, value)`. Render the returned tree and
+drain `take_writes()` after edits and completions. Each write carries an ID,
+model, value and base revision. Complete it with
+`finish_write(id, Ok((actual_value, revision)))` or
+`finish_write(id, Err(message))`. A rejection discards queued edits.
+Each slider reports `Stale`, `Ready`, `Pending` or `Error(message)`.
+
+Slider bounds restrict edits. Renderers clamp the thumb and retain the real
+service value in bindings. An invalid acknowledgement (including a revision
+that fails to advance) cancels pending and queued edits and marks the model
+stale. Replace the subscription and obtain a fresh sample before editing.
+
+Call `disconnect(model)` when the subscription ends. The host must
+discard messages from the previous subscription and resubscribe. The first
+fresh observation starts a new revision sequence. Late write completions
+are ignored by ID.
+
+These semantics require increasing provider revisions per property and
+a resulting revision on each successful write. The checked-out Meshine
+daemon exposes no verified contract for these revisions. The prototype
+exercises the host boundary with simulated provider responses in
+[`tests/model.rs`](../runtime/tests/model.rs).
 
 ## Example write sequence
 
@@ -52,10 +91,7 @@ Run `cargo test --test services` in `runtime/` to exercise the
    Ignore older revisions. A successful acknowledgement must identify
    the resulting revision so delayed snapshots cannot undo the edit.
 
-Expose the value as audio.volume. Proposed metadata helpers include
-status(audio.volume) and error(audio.volume). On disconnect mark data stale,
-discard pending edits and resubscribe for a fresh snapshot on reconnect.
-Verify revision support in Meshine before committing to these semantics.
+## Planned method results
 
 Methods have request IDs, arguments and success or failure results.
 Never replay calls automatically on reconnect. For a paged directory

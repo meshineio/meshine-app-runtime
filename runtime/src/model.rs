@@ -1,0 +1,214 @@
+use crate::{Node, Runtime, Value};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Stale,
+    Ready,
+    Pending,
+    Error(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Write {
+    pub id: u64,
+    pub model: String,
+    pub value: i64,
+    pub base_revision: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct Binding {
+    min: Option<i64>,
+    max: Option<i64>,
+    confirmed: i64,
+    revision: Option<u64>,
+    pending: Option<Write>,
+    queued: Option<i64>,
+    error: Option<String>,
+}
+
+impl Binding {
+    pub fn new(confirmed: i64, min: Option<i64>, max: Option<i64>) -> Self {
+        Self {
+            min,
+            max,
+            confirmed,
+            revision: None,
+            pending: None,
+            queued: None,
+            error: None,
+        }
+    }
+
+    pub fn contains(&self, n: i64) -> bool {
+        self.min.is_none_or(|min| n >= min) && self.max.is_none_or(|max| n <= max)
+    }
+
+    pub fn display(&self) -> i64 {
+        self.queued
+            .or_else(|| self.pending.as_ref().map(|w| w.value))
+            .unwrap_or(self.confirmed)
+    }
+
+    pub fn status(&self) -> Status {
+        if self.revision.is_none() {
+            Status::Stale
+        } else if self.pending.is_some() {
+            Status::Pending
+        } else if let Some(error) = &self.error {
+            Status::Error(error.clone())
+        } else {
+            Status::Ready
+        }
+    }
+
+    fn confirm(&mut self, value: i64, revision: u64) -> Result<(), String> {
+        if !self.contains(value) {
+            return Err("Property outside service range".into());
+        }
+        self.confirmed = value;
+        self.revision = Some(revision);
+        self.error = None;
+        Ok(())
+    }
+}
+
+impl Node {
+    fn accepts(&self, path: &str, n: i64) -> bool {
+        match self {
+            Node::Column(children) => children.iter().any(|child| child.accepts(path, n)),
+            Node::Keyed { child, .. } => child.accepts(path, n),
+            Node::Slider {
+                model, min, max, ..
+            } => model == path && (*min..=*max).contains(&n),
+            _ => false,
+        }
+    }
+}
+
+impl Runtime {
+    pub fn take_writes(&mut self) -> Vec<Write> {
+        std::mem::take(&mut self.writes)
+    }
+
+    fn binding(&self, model: &str) -> Result<Binding, String> {
+        self.screen
+            .bindings
+            .get(model)
+            .cloned()
+            .ok_or_else(|| format!("Unknown model '{model}'"))
+    }
+
+    /// Apply a fresh sample from the current subscription.
+    pub fn observe(&mut self, model: &str, value: i64, revision: u64) -> Result<Node, String> {
+        let mut b = self.binding(model)?;
+        if b.revision.is_some_and(|r| revision <= r) {
+            return self.render();
+        }
+        match b
+            .confirm(value, revision)
+            .and_then(|()| self.commit_binding(model, b))
+        {
+            Ok(tree) => Ok(tree),
+            Err(error) => {
+                self.disconnect(model)?;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn edit(&mut self, model: &str, value: i64) -> Result<Node, String> {
+        let mut b = self.binding(model)?;
+        if b.revision.is_none() {
+            return Err(format!("Stale model '{model}'"));
+        }
+        if !self.render()?.accepts(model, value) {
+            return Err(format!("No active slider accepts {value} for '{model}'"));
+        }
+        b.queued = Some(value);
+        b.error = None;
+        self.commit_binding(model, b)
+    }
+
+    /// A successful response carries the provider's actual value and revision.
+    pub fn finish_write(
+        &mut self,
+        id: u64,
+        result: Result<(i64, u64), String>,
+    ) -> Result<Node, String> {
+        let Some((model, b)) = self
+            .screen
+            .bindings
+            .iter()
+            .find(|(_, b)| b.pending.as_ref().is_some_and(|w| w.id == id))
+        else {
+            return self.render();
+        };
+        let model = model.clone();
+        let mut b = b.clone();
+        let write = b.pending.take().unwrap();
+        match result {
+            Ok((value, revision)) => {
+                if revision <= write.base_revision
+                    || !b.contains(value)
+                    || (b.revision == Some(revision) && b.confirmed != value)
+                {
+                    return self.disconnect(&model);
+                }
+                if b.revision.is_none_or(|r| revision > r) {
+                    b.confirm(value, revision)?;
+                }
+            }
+            Err(error) => {
+                b.queued = None;
+                b.error = Some(error);
+            }
+        }
+        // A completion is final even when its new value fails to render.
+        self.commit_binding(&model, b)
+            .or_else(|_| self.disconnect(&model))
+    }
+
+    /// Drop outstanding edits before the host replaces the subscription.
+    pub fn disconnect(&mut self, model: &str) -> Result<Node, String> {
+        let b = self.binding(model)?;
+        self.commit_binding(model, Binding::new(b.confirmed, b.min, b.max))
+    }
+
+    fn commit_binding(&mut self, model: &str, mut b: Binding) -> Result<Node, String> {
+        let mut outgoing = None;
+        if b.pending.is_none()
+            && let Some(value) = b.queued.take()
+            && value != b.confirmed
+        {
+            let write = Write {
+                id: self.next_id,
+                model: model.into(),
+                value,
+                base_revision: b.revision.ok_or("Missing revision")?,
+            };
+            b.pending = Some(write.clone());
+            outgoing = Some(write);
+        }
+        let pending_id = b.pending.as_ref().map(|w| w.id);
+        let (alias, name) = model.split_once('.').ok_or("Invalid model")?;
+        let Some(Value::Object(values)) = self.screen.state.get(alias) else {
+            return Err("Missing service".into());
+        };
+        let mut values = values.clone();
+        values.insert(name.into(), Value::Integer(b.display()));
+        let previous = self.screen.bindings.insert(model.into(), b).unwrap();
+        let tree = self
+            .replace(alias, Value::Object(values))
+            .inspect_err(|_| {
+                self.screen.bindings.insert(model.into(), previous);
+            })?;
+        self.writes
+            .retain(|w| w.model != model || Some(w.id) == pending_id);
+        if let Some(write) = outgoing {
+            self.next_id += 1;
+            self.writes.push(write);
+        }
+        Ok(tree)
+    }
+}
