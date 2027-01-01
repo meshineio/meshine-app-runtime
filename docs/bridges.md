@@ -71,3 +71,26 @@ Flutter value keys. The [widget tests](../renderers/flutter/integration/tree_tes
 exercise the native bridge with real Rust screens. With the same
 `MESHINE_RUNTIME` environment variable, run `flutter pub get` and
 `flutter test integration/tree_test.dart` in `renderers/flutter/`.
+
+## Revisioned integer providers
+
+For each approved model, supply an exact route in the host. A route accepts
+`null` for an empty read or an edit object and returns decoded JSON. It
+must check current authorization, enforce a timeout and use the provider's
+encrypted connection. Never turn a model name into a procedure URI.
+
+After loading, send `{"op":"poll_property","model":"audio.volume"}` and
+repeat while visible. Route every response's optional `properties` array
+once, including responses to edits and completions. In JS and Dart,
+`await completeProperty(request, routes)` returns the next command to send
+to the originating session if still mounted. Keep rendering the returned
+tree. Disconnect on revocation or backgrounding, then poll on resume.
+Use this protocol exclusively for that model. Other models can still use
+the lower-level observe and finish_write commands.
+
+The Rust bridge sends edits as `{epoch,base_revision,value}`. Providers
+return `{epoch,revision,value}`, adding `conflict:true` when the edit was
+stale. A definite refusal can return `{"rejected":true}`. Transport failures
+and malformed replies disable editing until a fresh poll. Duplicate polls
+are suppressed while a request is pending. A new epoch drops queued edits.
+Late replies after disconnect are ignored. The host owns the polling timer.
