@@ -37,3 +37,8 @@ See [`examples/`](examples) for complete apps, and [`blocks/`](blocks) for each 
 (cd web && npm install && npm test)
 (cd packages/renderer-dart && flutter test)
 ```
+
+## Experimental Rust runtime
+
+See the [v0.1 design](docs/architecture.md) for the proposed shared core.
+The existing Vue and Flutter clients still use the format above.
