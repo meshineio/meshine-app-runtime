@@ -15,7 +15,7 @@ export function propertyRoutes(
 ): Map<string, (payload: PropertyEdit | null) => Promise<unknown>>
 
 export type PropertyAppState =
-  | { status: 'loading' | 'failed' }
+  | { status: 'loading' | 'failed' | 'outdated' }
   /** Ask the user to allow the permission, such as "read and change lights". */
   | { status: 'consent'; permission: string; allow: () => void }
   | { status: 'ready'; tree: any; send: (command: { op: string; [key: string]: unknown }) => void }

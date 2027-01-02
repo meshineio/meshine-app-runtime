@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:app_engine/app_engine.dart';
 import 'package:app_engine_preview/main.dart';
 import 'package:app_engine_preview/src/fake_desktop.dart';
 import 'package:app_engine_preview/src/workspace.dart';
@@ -9,13 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  final found = Workspace.find(Directory.current.path)!;
-  // The Remote Control here still uses blocks.
-  final workspace = Workspace(found.root, installedDirectory: p.absolute('test/apps'));
+  final workspace = Workspace.find(Directory.current.path)!;
 
   group('Workspace', () {
     test('finds the repository and its example apps', () {
-      expect(Directory(p.join(workspace.root, 'blocks')).existsSync(), isTrue);
       expect(workspace.apps(), containsAll(['examples/gallery', 'examples/hello-world', 'examples/remote-control']));
     });
 
@@ -23,15 +19,9 @@ void main() {
       // Only the examples: what is installed differs from machine to machine.
       for (final name in workspace.apps().where((a) => a.startsWith('examples/'))) {
         final loaded = LoadedApp.load(workspace.appDirectory(name));
-        final app = ManifestApp(loaded.data);
-        expect(app.entryScreen, isNotNull, reason: name);
+        expect(loaded.screens, contains(loaded.data['entry_screen']), reason: name);
         expect(loaded.files.keys, contains('app.yaml'), reason: name);
       }
-    });
-
-    test('lists the capabilities Remote Control checks', () {
-      final loaded = LoadedApp.load(workspace.appDirectory('installed/remote-control'));
-      expect(capabilitiesUsed(loaded.data), ['screen', 'brightness', 'audio', 'media-player']);
     });
   });
 
@@ -46,26 +36,22 @@ void main() {
       file.writeAsStringSync(text);
     }
 
-    test("puts the app's own includes under block and leaves app-engine blocks", () {
+    test("replaces an include with the file's fields", () {
       write('app.yaml', 'app: {id: a, name: A}\nentry_screen: home\nscreens: [screens/home.yaml]\n');
       write('screens/home.yaml', '''
 id: home
-layout:
+body:
+  type: column
   children:
     - include: ../parts/hello.yaml
-    - include: app-engine/blocks/button.yaml
-      label: Hi
+      text: Hi
 ''');
-      write('parts/hello.yaml', 'component: {type: text, text: Hello}\n');
+      write('parts/hello.yaml', 'type: text\nif: shown\ntext: Hello\n');
 
       final loaded = LoadedApp.load(dir.path);
-      final children = (loaded.data['screens']['home']['layout']['children'] as List).cast<Map>();
-      expect(children[0], {
-        'block': {
-          'component': {'type': 'text', 'text': 'Hello'},
-        },
-      });
-      expect(children[1]['include'], 'app-engine/blocks/button.yaml');
+      expect(loaded.screens['home']['body']['children'], [
+        {'type': 'text', 'if': 'shown', 'text': 'Hi'},
+      ]);
       expect(loaded.files.keys, containsAll(['app.yaml', 'screens/home.yaml', 'parts/hello.yaml']));
     });
 
@@ -98,7 +84,6 @@ layout:
 
     test('notices a saved file', () async {
       Directory(p.join(dir.path, 'examples', 'a')).createSync(recursive: true);
-      Directory(p.join(dir.path, 'blocks')).createSync();
       final file = File(p.join(dir.path, 'examples', 'a', 'app.yaml'))..writeAsStringSync('one');
       final changed = Workspace(dir.path).changes(interval: const Duration(milliseconds: 20)).first;
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -137,39 +122,47 @@ layout:
 
   group('FakeDesktop', () {
     const rc = 'com.deskconn.remotecontrol.';
+    const volume = '${rc}audio.volume.property';
 
-    test('keeps state between calls and records them', () async {
+    test('changes a property only from its latest revision', () async {
       final desktop = FakeDesktop()..latency = Duration.zero;
-      expect(await desktop.call('${rc}screen.islocked', null), isFalse);
-      await desktop.call('${rc}screen.lock', null);
-      expect(await desktop.call('${rc}screen.islocked', null), isTrue);
-      expect(await desktop.call('${rc}screen.brightness.set', 69.6), 70);
-      expect(await desktop.call('${rc}screen.brightness.get', null), 70);
-      expect(await desktop.call('${rc}audio.togglemute', null), isTrue);
-      expect(desktop.calls.map((c) => c.procedure).last, '${rc}audio.togglemute');
-      expect(await desktop.call('com.example.unknown', null), isNull);
+      final first = await desktop.call(volume, null) as Map;
+      expect(first['value'], 45);
+      final edit = {'epoch': first['epoch'], 'base_revision': first['revision'], 'value': 70};
+      final next = await desktop.call(volume, edit) as Map;
+      expect((next['value'], next['revision']), (70, first['revision'] + 1));
+      expect(await desktop.call(volume, edit), {...next, 'conflict': true});
+      desktop.volume = 10;
+      expect((await desktop.call(volume, null) as Map)['revision'], next['revision'] + 1);
+      expect(desktop.calls, hasLength(2), reason: 'reads are not kept');
     });
 
     test('previous from the first track wraps to the last', () async {
       final desktop = FakeDesktop()..latency = Duration.zero;
-      await desktop.call('${rc}mpris.previous', null);
-      final players = await desktop.call('${rc}mpris.players', null) as Map;
-      expect(players['spotify']['title'], 'Blue Monday');
+      await desktop.call('${rc}mpris.previous.method', ['fake']);
+      expect((await desktop.call('${rc}mpris.media.snapshot', null) as Map)['title'], 'Blue Monday');
     });
 
     test('a call still waiting when the preview closes ends quietly', () async {
       final desktop = FakeDesktop()..latency = const Duration(milliseconds: 20);
-      final pending = desktop.call('${rc}screen.islocked', null);
+      final pending = desktop.call(volume, null);
       desktop.dispose();
       await expectLater(pending, throwsA(isA<StateError>()));
     });
 
-    test('a bad argument is an error the phone sees', () async {
+    test('a bad payload is an error the phone sees', () async {
       final desktop = FakeDesktop()..latency = Duration.zero;
-      await expectLater(desktop.call('${rc}screen.brightness.set', 'high'), throwsA(isA<StateError>()));
+      await expectLater(desktop.call(volume, 'high'), throwsA(isA<StateError>()));
       expect(desktop.calls.single.error, isNotNull);
     });
   });
+
+  // The fake desktop answers after a delay on the test's clock.
+  Future<void> answer(WidgetTester tester) async {
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
 
   testWidgets('runs the gallery in the Rust runtime and keeps it when an edit is invalid', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
@@ -233,34 +226,77 @@ layout:
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('draws Remote Control on the phone with the fake desktop', (tester) async {
+  testWidgets('shows why an app stopped or failed to load until it runs again', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-
-    await tester.runAsync(() async {
-      await tester.pumpWidget(PreviewApp(workspace: workspace));
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    });
+    final dir = Directory.systemTemp.createTempSync('preview_stopped');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Link(p.join(dir.path, 'runtime')).createSync(p.join(workspace.root, 'runtime'));
+    void write(String name, String text) => File(p.join(dir.path, 'examples', 'a', name))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(text);
+    String screen(String text) =>
+        'id: home\nstate: {n: 9007199254740991}\nbody:\n  type: column\n  children:\n'
+        '    - {type: text, text: $text}\n    - type: button\n      id: add\n      text: Add\n'
+        '      on: {click: n += 9223372036854775807}\n    - {type: slider, model: out.volume, min: 0, max: 100}\n';
+    write(
+      'app.yaml',
+      'app: {id: a, name: A}\noptional: [audio-volume]\nuses: {out: io.meshine.audio/1}\n'
+          'entry_screen: home\nscreens: [home.yaml]\n',
+    );
+    write('home.yaml', screen('First'));
+    await tester.pumpWidget(PreviewApp(workspace: Workspace(dir.path)));
+    await answer(tester);
+    await tester.tap(find.text('Add'));
     await tester.pump();
+    expect(find.text('The app stopped'), findsOneWidget);
+    expect(find.textContaining('overflow'), findsOneWidget);
 
+    write('home.yaml', screen('Second version'));
+    await answer(tester);
+    expect(find.text('Second version'), findsOneWidget);
+    expect(find.textContaining('overflow'), findsNothing);
+
+    // A broken file still shows its error after a capability changes.
+    write('home.yaml', screen('Third').replaceFirst('type: text', 'type: txt'));
+    await answer(tester);
+    await tester.tap(find.widgetWithText(FilterChip, 'audio-volume'));
+    await answer(tester);
+    expect(find.textContaining('unknown variant `txt`'), findsOneWidget);
+    expect(find.text('Second version'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await answer(tester);
+  });
+
+  testWidgets('runs Remote Control with the fake desktop', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(PreviewApp(workspace: Workspace(workspace.root)));
+    await tester.pump();
     await tester.tap(find.text('examples/gallery').first);
     await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(find.text('installed/remote-control').last);
-      await tester.pump();
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    });
-    await tester.pumpAndSettle();
+    await tester.tap(find.text('examples/remote-control').last);
+    await answer(tester);
 
-    expect(find.text('Remote Control'), findsWidgets);
-    expect(find.text('Lock screen'), findsOneWidget);
-    expect(find.text('Brightness'), findsOneWidget);
+    expect(find.text('Midnight City'), findsOneWidget);
+    expect(find.text('Volume: 45%'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await answer(tester);
+    expect(find.textContaining('· muted ·'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await answer(tester);
+    expect(find.text('Dreams'), findsOneWidget);
 
-    // Turning a capability off hides its block, as on a desktop without it.
+    // Turning a capability off leaves out its controls, as on a desktop without it.
+    expect(find.text('Brightness: 62%'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilterChip, 'brightness'));
-    await tester.pump();
-    expect(find.text('Brightness'), findsNothing);
+    await answer(tester);
+    expect(find.text('Brightness: 62%'), findsNothing);
+    expect(find.text('Volume: 45%'), findsOneWidget);
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
   });
@@ -272,18 +308,18 @@ layout:
 
     final dir = Directory.systemTemp.createTempSync('preview_rename');
     addTearDown(() => dir.deleteSync(recursive: true));
-    Directory(p.join(dir.path, 'blocks')).createSync();
+    Link(p.join(dir.path, 'runtime')).createSync(p.join(workspace.root, 'runtime'));
     void write(String name, String text) {
       File(p.join(dir.path, 'examples', name))
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(text);
     }
 
-    write('a/app.yaml', 'app: {id: a, name: A}\nentry_screen: home\nscreens: [home.yaml, more.yaml]\n');
-    write('a/home.yaml', 'id: home\n');
-    write('a/more.yaml', 'id: more\n');
-    write('b/app.yaml', 'app: {id: b, name: B}\nentry_screen: home\nscreens: [home.yaml]\n');
-    write('b/home.yaml', 'id: home\n');
+    write('a/app.yaml', 'app: {id: a, name: A}\nuses: {}\nentry_screen: home\nscreens: [home.yaml, more.yaml]\n');
+    write('a/home.yaml', 'id: home\nbody: {type: text, text: home}\n');
+    write('a/more.yaml', 'id: more\nbody: {type: text, text: more}\n');
+    write('b/app.yaml', 'app: {id: b, name: B}\nuses: {}\nentry_screen: home\nscreens: [home.yaml]\n');
+    write('b/home.yaml', 'id: home\nbody: {type: text, text: home}\n');
 
     // The change check runs on the test's clock, and the fake desktop answers after a delay.
     Future<void> settle() async {
@@ -300,7 +336,7 @@ layout:
     await tester.tap(find.text('more').last);
     await tester.pumpAndSettle();
 
-    write('a/more.yaml', 'id: other\n');
+    write('a/more.yaml', 'id: other\nbody: {type: text, text: other}\n');
     await settle();
     expect(tester.takeException(), isNull);
     expect(find.text('home'), findsWidgets, reason: 'after screen rename');

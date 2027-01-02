@@ -217,6 +217,7 @@ authenticated calls with timeouts (`capabilities`, `manifest` and
 | consent | A prompt asking to allow `permission`. Call `allow` once approved |
 | ready | `RuntimeTree` with the tree and `send` |
 | failed | A retry action that opens the app again |
+| outdated | That the app needs updating, because it has no `uses` |
 
 Before approval it only reads the catalog and manifest. Close it when the screen closes or goes to the background. That ends the
 approval, including for calls still in flight. Capabilities are checked

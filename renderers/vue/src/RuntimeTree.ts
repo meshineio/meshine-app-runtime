@@ -1,5 +1,5 @@
 import { defineComponent, h, ref, type PropType, type VNode } from 'vue'
-import { manifestIcons } from '../icons'
+import { manifestIcons } from './icons'
 
 export type RuntimeValue = number | string | boolean
 

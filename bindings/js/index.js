@@ -85,6 +85,10 @@ export function openPropertyApp({ id, open, host, onState }) {
       session = opened
       const bundle = await host.manifest()
       if (!active) return
+      if (bundle && !bundle.uses) {
+        close()
+        return onState({ status: 'outdated' })
+      }
       optional = bundle?.optional
       access = await check()
       // Capabilities of one provider share its catalog. Required ones come first.

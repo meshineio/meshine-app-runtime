@@ -5,9 +5,6 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
-/// Includes of app-engine's own blocks, which the renderer expands itself.
-const _appEngineDirectory = 'app-engine/';
-
 /// Where the preview finds apps: the repository's `examples/`, and the apps installed on this
 /// machine (deskconnd's `~/.deskconn/manifests`), which are exactly what the phone gets.
 class Workspace {
@@ -24,14 +21,14 @@ class Workspace {
   Map<String, String> get sources => {'examples': examplesDirectory, 'installed': ?installedDirectory};
 
   /// Finds the repository by walking up from [start] to the folder that has `examples/` and
-  /// `blocks/`, so the preview works from `packages/preview` or the repository root. Apps
+  /// `runtime/`, so the preview works from `packages/preview` or the repository root. Apps
   /// installed on this machine are listed too.
   static Workspace? find(String start) {
     final home = Platform.environment['HOME'];
     var directory = Directory(start).absolute;
     while (true) {
       if (Directory(p.join(directory.path, 'examples')).existsSync() &&
-          Directory(p.join(directory.path, 'blocks')).existsSync()) {
+          Directory(p.join(directory.path, 'runtime')).existsSync()) {
         return Workspace(
           directory.path,
           installedDirectory: home == null ? null : p.join(home, '.deskconn', 'manifests'),
@@ -121,12 +118,15 @@ class Workspace {
 
 /// An app loaded from its folder as deskconnd's manifest.get returns it: `app.yaml`, with its
 /// screens resolved to a map by id and each include of the app's own files replaced by that
-/// file under `block`. The files it read are kept, for showing them beside the phone.
+/// file's fields. The files it read are kept, for showing them beside the phone.
 class LoadedApp {
   LoadedApp._(this.data, this.files);
 
-  /// The resolved app, ready for the renderer's `ManifestApp`.
+  /// The resolved app, ready for the runtime.
   final Map<String, dynamic> data;
+
+  /// Its screens by id.
+  Map<String, dynamic> get screens => data['screens'] as Map<String, dynamic>;
 
   /// Each file the app is made of, by its path in the app folder, with its text.
   final Map<String, String> files;
@@ -167,9 +167,10 @@ class LoadedApp {
           if (!node.containsKey('include')) return;
           final include = node['include'];
           if (include is! String) throw FormatException('$name: include must be a path');
-          if (include.startsWith(_appEngineDirectory)) return;
           node.remove('include');
-          node['block'] = loadFile(p.posix.normalize(p.posix.join(p.posix.dirname(name), include)));
+          // The fields beside the include win, such as if and span.
+          final part = loadFile(p.posix.normalize(p.posix.join(p.posix.dirname(name), include)));
+          part.forEach((key, value) => node.putIfAbsent(key, () => value));
         });
       } finally {
         loading.removeLast();
@@ -231,24 +232,4 @@ void _walk(Object? node, void Function(Map<String, dynamic>) visit) {
       _walk(child, visit);
     }
   }
-}
-
-/// The capabilities [node] checks, as `context.capabilities.<name>` in a `visible` bind, in
-/// the order they appear, so the preview can offer a switch for each.
-List<String> capabilitiesUsed(Object? node) {
-  final names = <String>[];
-  void visit(Object? value) {
-    if (value is String) {
-      for (final match in RegExp(r'context\.capabilities\.([A-Za-z0-9_-]+)').allMatches(value)) {
-        if (!names.contains(match[1])) names.add(match[1]!);
-      }
-    } else if (value is Map) {
-      value.values.forEach(visit);
-    } else if (value is List) {
-      value.forEach(visit);
-    }
-  }
-
-  visit(node);
-  return names;
 }

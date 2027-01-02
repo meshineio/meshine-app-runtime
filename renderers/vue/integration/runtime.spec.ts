@@ -3,7 +3,8 @@ import { mount } from '@vue/test-utils'
 import { h, shallowRef } from 'vue'
 import { expect, test } from 'vitest'
 import { initSync, Session } from '../../../bindings/js/dist/meshine_runtime.js'
-import { RuntimeTree, type RuntimeNode } from '../src/vue/RuntimeTree'
+import { manifestIcons } from '../src/icons'
+import { RuntimeTree, type RuntimeNode } from '../src/RuntimeTree'
 
 initSync({ module: readFileSync('../../bindings/js/dist/meshine_runtime_bg.wasm') })
 
@@ -151,6 +152,12 @@ test('a switch and a select show their status', async () => {
   expect([toggle.checked, select.value]).toEqual([false, '0'])
   expect(view.findAll('[role=alert]')).toHaveLength(2)
   view.unmount()
+})
+
+test('named icons are exactly icons/names.txt', () => {
+  const names = readFileSync('../../icons/names.txt', 'utf8').split('\n')
+    .filter(line => !line.startsWith('#')).flatMap(line => line.split(' ')).filter(Boolean)
+  expect(Object.keys(manifestIcons)).toEqual(names)
 })
 
 test('only the slider thumb is limited to the edit range', () => {
