@@ -66,7 +66,8 @@ widget with YAML to copy. A test fails when a new widget is missing from it.
 | Widget | Fields |
 | --- | --- |
 | `column`, `row` | `children`. A row wraps when it runs out of space. |
-| `grid` | `columns` from 1 to 6, `children`, optional `square`. A child can take several columns with `span`. |
+| `card` | `children`, in a framed column. It is left out while none of them is shown. |
+| `grid` | `columns` from 1 to 6, `children`, optional `square`, where buttons look like cards. A child can take several columns with `span`. |
 | `text` | `text` |
 | `icon` | `name` from [the shared icons](../icons/names.txt) |
 | `image` | `src`, `alt`. The source is a PNG, JPEG, GIF or WebP data URL. |

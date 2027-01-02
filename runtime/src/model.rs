@@ -93,11 +93,27 @@ impl Binding {
 }
 
 impl Node {
+    pub(crate) fn is_empty_card(&self) -> bool {
+        matches!(self, Node::Card(_)) && self.is_empty()
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Node::Column(children)
+            | Node::Row(children)
+            | Node::Card(children)
+            | Node::Grid { children, .. } => children.iter().all(Node::is_empty),
+            Node::Keyed { child, .. } | Node::Component { child, .. } => child.is_empty(),
+            _ => false,
+        }
+    }
+
     fn accepts(&self, path: &str, new: &Value) -> bool {
         match self {
-            Node::Column(children) | Node::Row(children) | Node::Grid { children, .. } => {
-                children.iter().any(|child| child.accepts(path, new))
-            }
+            Node::Column(children)
+            | Node::Row(children)
+            | Node::Card(children)
+            | Node::Grid { children, .. } => children.iter().any(|child| child.accepts(path, new)),
             Node::Keyed { child, .. } => child.accepts(path, new),
             Node::Slider {
                 model,

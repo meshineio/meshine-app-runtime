@@ -132,6 +132,18 @@ test('a square grid makes tiles and lets a widget span columns', () => {
   view.unmount()
 })
 
+test('cards and buttons fill their tile', () => {
+  const tree: RuntimeNode = { Grid: { columns: 2, square: true, children: [
+    { Button: { id: 'a', text: 'a', disabled: false } }, { Keyed: { key: 'k', child: { Card: [{ Text: 'b' }] } } },
+  ] } }
+  const view = mount(RuntimeTree, { props: { tree } })
+  const cards = view.findAll<HTMLElement>('.card')
+  expect(cards.map(c => c.text())).toEqual(['a', 'b'])
+  expect(cards[1].element.style.height).toBe('100%')
+  expect(cards[1].element.parentElement!.style.height).toBe('100%')
+  view.unmount()
+})
+
 test('a switch and a select show their status', async () => {
   const tree = (value: boolean, selected: number, status?: 'Stale' | 'Pending' | { Error: string }): RuntimeNode => ({ Column: [
     { Switch: { id: 0, model: 'fan.on', label: 'On', value, status } },
