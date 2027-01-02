@@ -90,6 +90,8 @@ struct Widget {
     #[serde(rename = "for")]
     repeat: Option<String>,
     key: Option<String>,
+    /// How many columns of its grid it takes.
+    span: Option<usize>,
     #[serde(flatten)]
     kind: Kind,
 }
@@ -114,6 +116,9 @@ enum Kind {
     /// Equally wide columns, filled row by row.
     Grid {
         columns: usize,
+        /// Whether widgets in one column are at least as tall as they are wide.
+        #[serde(default)]
+        square: bool,
         children: Vec<Widget>,
     },
     Text {
@@ -182,7 +187,12 @@ pub enum Node {
     Row(Vec<Node>),
     Grid {
         columns: usize,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        square: bool,
         children: Vec<Node>,
+        /// The columns each child takes. Empty if all take one.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        spans: Vec<usize>,
     },
     Keyed {
         key: String,
@@ -643,6 +653,9 @@ fn expand_all(
     let mut nodes = Vec::new();
     let mut keys = BTreeSet::new();
     for child in children {
+        if child.span.is_some() {
+            return Err("Only widgets directly in a grid can have a span".into());
+        }
         child.expand(scope, clicks, &mut keys, &mut nodes)?;
     }
     Ok(nodes)
@@ -656,13 +669,33 @@ impl Kind {
             }
             Self::Column { children } => Node::Column(expand_all(children, scope, clicks)?),
             Self::Row { children } => Node::Row(expand_all(children, scope, clicks)?),
-            Self::Grid { columns, children } => {
+            Self::Grid {
+                columns,
+                square,
+                children,
+            } => {
                 if !(1..=6).contains(columns) {
                     return Err("Expected 1 to 6 grid columns".into());
                 }
+                let mut nodes = Vec::new();
+                let mut spans = Vec::new();
+                let mut keys = BTreeSet::new();
+                for child in children {
+                    let span = child.span.unwrap_or(1);
+                    if !(1..=*columns).contains(&span) {
+                        return Err(format!("Expected a span of 1 to {columns} columns"));
+                    }
+                    child.expand(scope, clicks, &mut keys, &mut nodes)?;
+                    spans.resize(nodes.len(), span);
+                }
+                if spans.iter().all(|span| *span == 1) {
+                    spans.clear();
+                }
                 Node::Grid {
                     columns: *columns,
-                    children: expand_all(children, scope, clicks)?,
+                    square: *square,
+                    children: nodes,
+                    spans,
                 }
             }
             Self::Text { text } => Node::Text(interpolate(text, scope)?),

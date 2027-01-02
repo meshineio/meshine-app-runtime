@@ -45,6 +45,34 @@ fn editable_widgets_change_local_state() {
 }
 
 #[test]
+fn grid_spans_follow_visible_widgets() {
+    let app = load(
+        "{ items: [1, 2], hidden: false }",
+        "
+  type: grid
+  columns: 3
+  square: true
+  children:
+    - { type: text, if: hidden, span: 3, text: Hidden }
+    - { type: text, for: n in items, key: n, span: 2, text: '{{ n }}' }
+    - { type: text, text: Last }
+",
+    );
+    let Node::Grid { square, spans, .. } = app.unwrap().render().unwrap() else {
+        panic!()
+    };
+    assert!(square);
+    assert_eq!(spans, [2, 2, 1]);
+    for body in [
+        "{ type: grid, columns: 2, children: [{ type: text, span: 3, text: A }] }",
+        "{ type: grid, columns: 2, children: [{ type: text, span: 0, text: A }] }",
+        "{ type: column, children: [{ type: text, span: 2, text: A }] }",
+    ] {
+        assert!(load("{}", body).is_err(), "{body}");
+    }
+}
+
+#[test]
 fn hidden_widgets_cannot_edit() {
     let body = "{ type: column, children: [{ type: switch, if: shown, model: on, label: On }] }";
     let mut app = load("{ shown: false, on: false }", body).unwrap();

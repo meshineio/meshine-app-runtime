@@ -96,6 +96,24 @@ body:
           key: fruit.id
           text: "{{ fruit.name }}"
 
+    # In a square grid, widgets in one column become tiles. Span takes more columns.
+    - type: grid
+      columns: 3
+      square: true
+      children:
+        - type: button
+          id: tile
+          text: Tile
+          icon: add
+          bind: { disabled: full }
+          on: { click: count += 1 }
+        - type: button
+          id: wide
+          span: 2
+          text: Two columns
+          bind: { disabled: full }
+          on: { click: count += 1 }
+
     # An image must be embedded as a PNG, JPEG, GIF or WebP data URL.
     - type: image
       alt: Blue and yellow squares

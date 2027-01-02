@@ -99,6 +99,68 @@ void main() {
     expect(find.text('Jammed'), findsOneWidget);
   });
 
+  testWidgets('a square grid makes tiles and lets a widget span columns', (tester) async {
+    Map<String, dynamic> button(String id) => {
+      'Button': {'id': id, 'text': id, 'disabled': false, 'icon': 'lock'},
+    };
+    await tester.pumpWidget(
+      host({
+        'Grid': {
+          'columns': 2,
+          'square': true,
+          'children': [button('a'), button('wide')],
+          'spans': [1, 2],
+        },
+      }),
+    );
+    Size size(String id) => tester.getSize(find.widgetWithText(ElevatedButton, id));
+    expect(size('a'), const Size(194, 194));
+    expect(size('wide').width, 400);
+    expect(size('wide').height, lessThan(100));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only buttons fill their tile', (tester) async {
+    await tester.pumpWidget(
+      host({
+        'Grid': {
+          'columns': 2,
+          'square': true,
+          'children': [
+            {
+              'Progress': {'value': 40},
+            },
+            {
+              'Component': {
+                'id': 'c',
+                'child': {
+                  'Button': {'id': 'a', 'text': 'a', 'disabled': false},
+                },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(tester.getSize(find.byType(LinearProgressIndicator)), const Size(194, 4));
+    expect(tester.getSize(find.byType(ElevatedButton)), const Size(194, 194));
+  });
+
+  testWidgets('a pending switch keeps its place in a row', (tester) async {
+    Map<String, dynamic> row([String? status]) => {
+      'Row': [
+        {
+          'Switch': {'id': 0, 'model': 'fan.on', 'label': 'On', 'value': true, 'status': ?status},
+        },
+        {'Text': 'Beside'},
+      ],
+    };
+    await tester.pumpWidget(host(row()));
+    final place = tester.getTopLeft(find.text('Beside'));
+    await tester.pumpWidget(host(row('Pending')));
+    expect(tester.getTopLeft(find.text('Beside')), place);
+  });
+
   testWidgets('a switch and a select show their status', (tester) async {
     Map<String, dynamic> tree(bool value, int selected, [Object? status]) => {
       'Column': [
