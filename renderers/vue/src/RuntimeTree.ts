@@ -41,6 +41,8 @@ const stack = { display: 'flex', flexDirection: 'column', gap: '12px', textAlign
 // Plain children are centered by the text alignment, and controls take the full width.
 const card = { display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '12px', width: '100%', padding: '12px', textAlign: 'center' } as const
 const inline = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' } as const
+// Icons in cards and tiles.
+const tileIconSize = 32
 const press = { padding: '6px 16px', borderRadius: '8px' }
 // A button that looks like a card, which a plain one stops doing under the pointer.
 const tileButton = {
@@ -88,7 +90,7 @@ const RuntimeButton = defineComponent({
         type: 'button', class: props.tile ? 'btn card' : 'btn btn-primary', disabled, 'aria-busy': status === 'Pending',
         style: { ...(props.tile ? tileButton : press), width: props.fill ? '100%' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
         onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
-      }, icon === undefined ? text : [drawIcon(icon, props.tile ? 32 : undefined), text])
+      }, icon === undefined ? text : [drawIcon(icon, props.tile ? tileIconSize : undefined), text])
       const tile = { display: 'flex', flexDirection: 'column', height: '100%' } as const
       return h('div', { style: props.tile ? tile : undefined }, [
         button, drawError(status),
@@ -104,20 +106,20 @@ export const RuntimeTree = defineComponent({
   },
   emits: { command: (_command: RuntimeInput) => true },
   setup(props, { emit }) {
-    function draw(node: RuntimeNode, fill = false, tile = false): VNode {
+    function draw(node: RuntimeNode, fill = false, tile = false, iconSize = 24): VNode {
       if ('Column' in node) {
         return h('div', { style: stack }, node.Column.map(child => draw(child)))
       }
       if ('Row' in node) return h('div', { style: inline }, node.Row.map(child => draw(child)))
       if ('Card' in node) {
-        return h('div', { class: 'card', style: { ...card, height: fill ? '100%' : undefined } }, node.Card.map(child => draw(child)))
+        return h('div', { class: 'card', style: { ...card, height: fill ? '100%' : undefined } }, node.Card.map(child => draw(child, false, false, tileIconSize)))
       }
       if ('Grid' in node) {
         const { columns, square, children, spans } = node.Grid
         const gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`
         // Keep square cells from growing with a wide page.
         const maxWidth = square ? `${columns * 200}px` : undefined
-        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px', width: '100%', maxWidth, textAlign: 'start' } }, children.map((child, i) => {
+        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px', width: '100%', maxWidth, marginInline: 'auto', textAlign: 'start' } }, children.map((child, i) => {
           const span = spans?.[i] ?? 1
           const tile = square && span === 1
           const content = draw(child, true, tile)
@@ -141,7 +143,7 @@ export const RuntimeTree = defineComponent({
           key: 'button:' + id, button: node.Button, fill, tile, onActivate: () => emit('command', { op: 'click', id }),
         })
       }
-      if ('Icon' in node) return h('span', { style: { lineHeight: 0 } }, [drawIcon(node.Icon)])
+      if ('Icon' in node) return h('span', { style: { lineHeight: 0 } }, [drawIcon(node.Icon, iconSize)])
       if ('Image' in node) {
         const { src, alt } = node.Image
         return src ? h('div', { style: { lineHeight: 0 } }, [h('img', { src, alt, style: { maxWidth: '100%' } })]) : h('span', alt)
