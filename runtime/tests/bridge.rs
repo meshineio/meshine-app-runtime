@@ -220,6 +220,35 @@ fn only_approved_providers_supply_routes() {
 }
 
 #[test]
+fn an_app_that_requires_nothing_needs_no_provider() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/local.json")).unwrap();
+    let open = |requires: Value, uses: Value| {
+        let mut s = Session::new();
+        let mut capabilities = fixture["capabilities"].clone();
+        capabilities[0]["requires"] = requires;
+        let mut bundle = fixture["manifest"].clone();
+        bundle["uses"] = uses;
+        let access = send(
+            &mut s,
+            json!({"op":"request_access","id":fixture["id"],"capabilities":capabilities}),
+        );
+        assert_eq!(access, json!({"access":null}));
+        send(
+            &mut s,
+            json!({"op":"load_bundle","id":fixture["id"],"bundle":bundle,"providers":[]}),
+        )
+    };
+    for requires in [Value::Null, json!([])] {
+        let loaded = open(requires, json!({}));
+        assert_eq!(loaded["routes"], json!({}));
+        assert_eq!(loaded["writable"], false);
+        assert_eq!(loaded["properties_ready"], true);
+    }
+    assert!(open(json!([]), json!({"room":"org.example.climate/1"}))["error"].is_string());
+}
+
+#[test]
 fn read_only_services_poll_one_snapshot() {
     let mut s = Session::new();
     let fixture: Value =

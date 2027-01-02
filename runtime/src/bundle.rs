@@ -121,7 +121,7 @@ pub(crate) fn load_properties(
     app_id: &str,
     bundle: Value,
     providers: Vec<Value>,
-    access: &crate::access::Access,
+    access: Option<&crate::access::Access>,
 ) -> Result<(Runtime, Value, bool), String> {
     let uses: BTreeMap<String, String> = serde_json::from_value(
         bundle
@@ -130,6 +130,13 @@ pub(crate) fn load_properties(
             .ok_or("Missing service requests")?,
     )
     .map_err(|_| "Invalid service requests")?;
+    let Some(access) = access else {
+        if !uses.is_empty() {
+            return Err("Expected a required capability for the services".into());
+        }
+        let runtime = Runtime::load_bundle(app_id, bundle, BTreeMap::new())?;
+        return Ok((runtime, serde_json::json!({}), false));
+    };
     let mut catalog = BTreeMap::new();
     // Other entries may use shapes this version can't read.
     for provider in providers {

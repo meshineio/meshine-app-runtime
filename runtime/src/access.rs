@@ -14,7 +14,8 @@ pub(crate) struct Access {
 }
 
 impl Access {
-    pub fn resolve(app_id: &str, capabilities: &Value) -> Result<Self, String> {
+    /// An app that requires nothing gets no access.
+    pub fn resolve(app_id: &str, capabilities: &Value) -> Result<Option<Self>, String> {
         let enabled = |id: &str, manifest: bool| {
             let mut matches = capabilities.as_array().into_iter().flatten().filter(|c| {
                 c["id"] == id && c["enabled"] == true && (c["manifest"] == true) == manifest
@@ -23,8 +24,9 @@ impl Access {
         };
         let app = enabled(app_id, true).ok_or("The app is unavailable")?;
         let capability = match app["requires"].as_array().map(Vec::as_slice) {
+            None | Some([]) => return Ok(None),
             Some([Value::String(id)]) => id,
-            _ => return Err("Expected one required capability".into()),
+            _ => return Err("Expected at most one required capability".into()),
         };
         let provider = enabled(capability, false).ok_or("The capability is unavailable")?;
         // Use the provider's key exchange because the manifest controls its own.
@@ -33,11 +35,11 @@ impl Access {
             .strip_suffix(KEY_EXCHANGE)
             .filter(|s| !s.is_empty())
             .ok_or("The provider has no key exchange")?;
-        Ok(Self {
+        Ok(Some(Self {
             capability: capability.clone(),
             key_exchange: key_exchange.into(),
             describe: format!("{namespace}.runtime.describe"),
-        })
+        }))
     }
 
     /// A provider can only route to procedures of this kind in its own namespace.

@@ -127,4 +127,13 @@ void main() {
     expect(ready.tree['Column'][1]['Keyed']['child']['Text'], 'Lab: 21');
     run.app.close();
   });
+
+  test('an app that requires nothing opens without asking', () async {
+    final run = _Run('local');
+    run.app;
+    await pumpEventQueue();
+    (run.state as PropertyReady).send({'op': 'click', 'id': 'add'});
+    expect((run.state as PropertyReady).tree['Button']['text'], '1');
+    run.app.close();
+  });
 }
