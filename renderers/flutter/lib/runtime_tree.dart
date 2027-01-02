@@ -15,7 +15,7 @@ class RuntimeTree extends StatelessWidget {
   final Map<String, dynamic> tree;
   final ValueChanged<Map<String, dynamic>> onCommand;
 
-  Widget _draw(Map<String, dynamic> node) {
+  Widget _draw(Map<String, dynamic> node, {bool centered = false}) {
     final entry = node.entries.single;
     final data = entry.value;
     switch (entry.key) {
@@ -32,6 +32,22 @@ class RuntimeTree extends StatelessWidget {
           runSpacing: _gap,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [for (final child in data as List) _draw(child as Map<String, dynamic>)],
+        );
+      case 'Card':
+        return SizedBox(
+          width: double.infinity,
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(_gap),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                spacing: _gap,
+                children: [for (final child in data as List) _draw(child as Map<String, dynamic>, centered: true)],
+              ),
+            ),
+          ),
         );
       case 'Grid':
         final columns = data['columns'] as int;
@@ -59,8 +75,8 @@ class RuntimeTree extends StatelessWidget {
                         // A minimum, so long content still fits.
                         minHeight: square && span == 1 ? width : 0,
                       ),
-                      // Only a button fills its tile.
-                      child: square && !_isButton(nodes[i])
+                      // Only buttons and cards fill their tile.
+                      child: square && !_fills(nodes[i])
                           ? Align(
                               alignment: Alignment.topLeft,
                               child: SizedBox(width: width * span + _gap * (span - 1), child: child),
@@ -139,7 +155,7 @@ class RuntimeTree extends StatelessWidget {
         final max = data['max'] as int;
         final step = data['step'] as int? ?? 1;
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
           key: ValueKey('slider:${data["id"]}'),
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -163,9 +179,9 @@ class RuntimeTree extends StatelessWidget {
     }
   }
 
-  bool _isButton(Map<String, dynamic> node) => switch (node.entries.single) {
-    MapEntry(key: 'Button') => true,
-    MapEntry(key: 'Keyed' || 'Component', :final value) => _isButton(value['child']),
+  bool _fills(Map<String, dynamic> node) => switch (node.entries.single) {
+    MapEntry(key: 'Button' || 'Card') => true,
+    MapEntry(key: 'Keyed' || 'Component', :final value) => _fills(value['child']),
     _ => false,
   };
 
@@ -224,6 +240,7 @@ class _RuntimeButtonState extends State<_RuntimeButton> {
   Widget build(BuildContext context) {
     final icon = manifestIcons[widget.data['icon']];
     final status = widget.data['status'];
+    final card = CardTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) => Column(
         // Fill the width of a grid cell.
@@ -237,9 +254,15 @@ class _RuntimeButtonState extends State<_RuntimeButton> {
               child: ElevatedButton(
                 onPressed: _blocked ? null : _press,
                 style: ElevatedButton.styleFrom(
+                  backgroundColor: card.color,
+                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  elevation: card.elevation,
                   // Three columns on a small phone leave little room for the text.
                   padding: const EdgeInsets.all(8),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  shape: switch (card.shape) {
+                    final OutlinedBorder shape => shape,
+                    _ => RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  },
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

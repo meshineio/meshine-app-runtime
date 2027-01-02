@@ -114,6 +114,14 @@ body:
           bind: { disabled: full }
           on: { click: count += 1 }
 
+    # A card frames its widgets. It disappears while none of them is shown.
+    - type: card
+      children:
+        - type: icon
+          name: lock
+        - type: text
+          text: Icon and text in a card
+
     # An image must be embedded as a PNG, JPEG, GIF or WebP data URL.
     - type: image
       alt: Blue and yellow squares

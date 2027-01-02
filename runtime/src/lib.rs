@@ -113,6 +113,10 @@ enum Kind {
     Row {
         children: Vec<Widget>,
     },
+    /// A framed column. It is left out while it has nothing to show.
+    Card {
+        children: Vec<Widget>,
+    },
     /// Equally wide columns, filled row by row.
     Grid {
         columns: usize,
@@ -185,6 +189,7 @@ pub struct Choice {
 pub enum Node {
     Column(Vec<Node>),
     Row(Vec<Node>),
+    Card(Vec<Node>),
     Grid {
         columns: usize,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -549,7 +554,10 @@ impl Widget {
                 *next_id += 1;
                 models.insert(model);
             }
-            Kind::Column { children } | Kind::Row { children } | Kind::Grid { children, .. } => {
+            Kind::Column { children }
+            | Kind::Row { children }
+            | Kind::Card { children }
+            | Kind::Grid { children, .. } => {
                 for child in children {
                     child.collect_models(models, next_id);
                 }
@@ -569,7 +577,10 @@ impl Widget {
         match (&self.repeat, &self.key) {
             (None, None) => {
                 if self.visible(scope)? || scope.template_names.is_some() {
-                    nodes.push(self.kind.render(scope, clicks)?);
+                    let node = self.kind.render(scope, clicks)?;
+                    if !node.is_empty_card() {
+                        nodes.push(node);
+                    }
                 }
             }
             (Some(repeat), Some(key)) => {
@@ -622,10 +633,13 @@ impl Widget {
                     if self.visible(&row)? {
                         // Length prefixes keep nested keys unambiguous even with punctuation.
                         row.prefix.push_str(&format!("@{}:{key}", key.len()));
-                        nodes.push(Node::Keyed {
-                            key,
-                            child: Box::new(self.kind.render(&row, clicks)?),
-                        });
+                        let node = self.kind.render(&row, clicks)?;
+                        if !node.is_empty_card() {
+                            nodes.push(Node::Keyed {
+                                key,
+                                child: Box::new(node),
+                            });
+                        }
                     }
                 }
             }
@@ -669,6 +683,7 @@ impl Kind {
             }
             Self::Column { children } => Node::Column(expand_all(children, scope, clicks)?),
             Self::Row { children } => Node::Row(expand_all(children, scope, clicks)?),
+            Self::Card { children } => Node::Card(expand_all(children, scope, clicks)?),
             Self::Grid {
                 columns,
                 square,
@@ -892,7 +907,8 @@ impl Screen {
         let tree = if self.body.repeat.is_some() || self.body.condition.is_some() {
             Node::Column(nodes)
         } else {
-            nodes.pop().unwrap()
+            // An empty card is left out.
+            nodes.pop().unwrap_or(Node::Column(nodes))
         };
         Ok((tree, clicks))
     }

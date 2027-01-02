@@ -45,6 +45,51 @@ fn editable_widgets_change_local_state() {
 }
 
 #[test]
+fn a_card_shows_while_it_has_children_and_passes_edits_on() {
+    let mut app = load(
+        "{ on: true, level: 5, items: [1] }",
+        "
+  type: column
+  children:
+    - type: card
+      children:
+        - { type: text, if: on, text: On }
+    - type: card
+      for: n in items
+      key: n
+      children:
+        - { type: text, if: on, text: '{{ n }}' }
+    - type: card
+      children:
+        - { type: switch, model: on, label: On }
+        - { type: slider, model: level, min: 0, max: 10 }
+    - type: card
+      children:
+        - { type: row, children: [{ type: text, if: on, text: On }] }
+",
+    )
+    .unwrap();
+    let count = |app: &Runtime| match app.render().unwrap() {
+        Node::Column(nodes) => nodes.len(),
+        _ => panic!(),
+    };
+    assert_eq!(count(&app), 4);
+    app.edit("level", Value::Integer(7)).unwrap();
+    app.edit("on", Value::Boolean(false)).unwrap();
+    assert_eq!(count(&app), 1);
+
+    // A screen can be an empty card.
+    for child in [
+        "{ type: text, if: on, text: On }",
+        "{ type: text, for: n in items, key: n, text: '{{ n }}' }",
+    ] {
+        let body = format!("{{ type: card, children: [{child}] }}");
+        let app = load("{ on: false, items: [] }", &body).unwrap();
+        assert_eq!(app.render().unwrap(), Node::Column(Vec::new()));
+    }
+}
+
+#[test]
 fn grid_spans_follow_visible_widgets() {
     let app = load(
         "{ items: [1, 2], hidden: false }",

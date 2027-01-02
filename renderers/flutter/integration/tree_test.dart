@@ -120,7 +120,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('only buttons fill their tile', (tester) async {
+  testWidgets('a card fills its tile and centers its content', (tester) async {
+    Map<String, dynamic> card(String text) => {
+      'Card': [
+        {'Text': text},
+      ],
+    };
+    await tester.pumpWidget(
+      host({
+        'Grid': {
+          'columns': 2,
+          'square': true,
+          'children': [
+            {
+              'Keyed': {'key': 'k', 'child': card('tile')},
+            },
+            card('wide'),
+          ],
+          'spans': [1, 2],
+        },
+      }),
+    );
+    final tile = tester.getRect(find.widgetWithText(Card, 'tile'));
+    expect(tile.size, const Size(194, 194));
+    expect(tester.getCenter(find.text('tile')), tile.center);
+    final wide = tester.getRect(find.widgetWithText(Card, 'wide'));
+    expect(wide.width, 400);
+    expect(wide.height, lessThan(100));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('only buttons and cards fill their tile', (tester) async {
     await tester.pumpWidget(
       host({
         'Grid': {
