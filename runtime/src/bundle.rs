@@ -12,7 +12,7 @@ struct Manifest {
     screens: BTreeMap<String, Value>,
     #[serde(default)]
     uses: BTreeMap<String, String>,
-    /// Capabilities the app can do without.
+    /// Capabilities and versioned services the app can do without.
     optional: Option<Vec<String>>,
 }
 
@@ -86,17 +86,15 @@ fn entry_screen(
     if id.is_empty() || manifest.app.id != id {
         return Err("Unexpected manifest identity".into());
     }
-    // The app can lack a service if one of its optional capabilities offers none of them.
+    // The app can lack an optional service, or any if an optional capability offers none of them.
     let mut missing = BTreeSet::new();
-    if let Some(offered) = offered
-        && manifest
-            .optional
-            .iter()
-            .flatten()
-            .any(|id| !offered.contains(id))
-    {
-        manifest.uses.retain(|alias, _| {
-            grants.contains_key(alias) || {
+    if let Some(offered) = offered {
+        let optional = manifest.optional.unwrap_or_default();
+        let (services, capabilities): (Vec<_>, Vec<_>) =
+            optional.iter().partition(|id| id.contains('/'));
+        let any = capabilities.iter().any(|id| !offered.contains(*id));
+        manifest.uses.retain(|alias, id| {
+            grants.contains_key(alias) || !(any || services.contains(&&*id)) || {
                 missing.insert(alias.clone());
                 false
             }
@@ -252,6 +250,7 @@ pub(crate) fn load_properties(
         return Err("Invalid service alias".into());
     }
     let requested = uses.len();
+    let optional = bundle.get("optional").and_then(Value::as_array);
     let mut offered = BTreeSet::new();
     let mut catalog = BTreeMap::new();
     for (procedure, entries) in &mut providers {
@@ -270,9 +269,11 @@ pub(crate) fn load_properties(
             {
                 continue;
             }
+            let optional = access.optional
+                || optional.is_some_and(|ids| ids.contains(&entry["service"]["id"]));
             let provider: Provider = match serde_json::from_value(entry) {
                 Ok(provider) => provider,
-                Err(_) if access.optional => continue,
+                Err(_) if optional => continue,
                 Err(_) => return Err("Invalid service provider".into()),
             };
             if catalog

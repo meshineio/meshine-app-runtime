@@ -38,6 +38,8 @@ impl Access {
             return Err("Capability limit exceeded".into());
         }
         let mut access: Vec<Self> = Vec::new();
+        // Optional services are resolved when the app loads.
+        let optional: Vec<_> = optional.iter().filter(|id| !id.contains('/')).collect();
         for (i, id) in required.iter().chain(optional).enumerate() {
             if access.iter().any(|a| &a.capability == id) {
                 continue;
