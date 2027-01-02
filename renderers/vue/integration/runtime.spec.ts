@@ -134,11 +134,12 @@ test('a square grid makes tiles and lets a widget span columns', () => {
 
 test('cards and buttons fill their tile', () => {
   const tree: RuntimeNode = { Grid: { columns: 2, square: true, children: [
-    { Button: { id: 'a', text: 'a', disabled: false } }, { Keyed: { key: 'k', child: { Card: [{ Text: 'b' }] } } },
+    { Button: { id: 'a', text: 'a', icon: 'lock', disabled: false } }, { Keyed: { key: 'k', child: { Card: [{ Icon: 'lock' }, { Text: 'b' }] } } },
   ] } }
   const view = mount(RuntimeTree, { props: { tree } })
   const cards = view.findAll<HTMLElement>('.card')
   expect(cards.map(c => c.text())).toEqual(['a', 'b'])
+  expect(view.findAll('svg').map(i => i.attributes('width'))).toEqual(['32', '32'])
   expect(cards[1].element.style.height).toBe('100%')
   expect(cards[1].element.parentElement!.style.height).toBe('100%')
   view.unmount()
