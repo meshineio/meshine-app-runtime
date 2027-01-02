@@ -1,7 +1,7 @@
 import { createApp, h, shallowRef } from 'vue'
 import { parse } from 'yaml'
 import { completeProperty, sendRuntime } from '../../../bindings/js/index.js'
-import { RuntimeTree } from '../src/vue/RuntimeTree'
+import { RuntimeTree } from '../src/RuntimeTree'
 import yaml from './main.yaml?raw'
 import description from './service.yaml?raw'
 

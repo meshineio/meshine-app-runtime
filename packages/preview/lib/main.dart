@@ -3,9 +3,9 @@ import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:app_engine/app_engine.dart';
-import 'package:app_engine/runtime_tree.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:meshine_runtime/property_app.dart';
 import 'package:meshine_runtime/runtime_session.dart';
 import 'package:path/path.dart' as p;
 
@@ -53,14 +53,13 @@ class _PreviewPageState extends State<PreviewPage> {
   List<String> _apps = const [];
   String? _appName;
   LoadedApp? _loaded;
-  ManifestApp? _app;
   String? _screenId;
   String? _error;
   Map<String, bool> _capabilities = {};
 
-  /// The shown screen in the Rust runtime, for an app with `uses`. Other apps use blocks.
-  RuntimeSession? _session;
-  Map<String, dynamic>? _tree;
+  /// The shown screen in the Rust runtime, run by the same controller the mobile app uses.
+  PropertyApp? _running;
+  PropertyAppState? _state;
 
   /// Bumped on every reload, so the phone starts the screen afresh with the new files.
   int _generation = 0;
@@ -78,7 +77,7 @@ class _PreviewPageState extends State<PreviewPage> {
   @override
   void dispose() {
     _watcher?.cancel();
-    _session?.dispose();
+    _running?.close();
     _desktop.dispose();
     super.dispose();
   }
@@ -99,22 +98,25 @@ class _PreviewPageState extends State<PreviewPage> {
 
   /// Loads the chosen app from its folder. On a broken file the phone keeps the last good
   /// version and the error shows above it, so a typo while editing doesn't blank the screen.
-  void _load() {
+  /// Loads it again even if no file changed with [reopen].
+  void _load({bool reopen = false}) {
     final name = _appName;
     if (name == null) return;
     try {
       final loaded = LoadedApp.load(widget.workspace.appDirectory(name));
       // Nothing in this app changed (another app's file was saved): keep the screen as it is.
-      if (_error == null && _loaded != null && mapEquals(_loaded!.files, loaded.files)) return;
-      final app = ManifestApp(loaded.data);
-      final used = capabilitiesUsed(loaded.data);
-      final screenId = app.screen(_screenId ?? '') == null ? app.data['entry_screen']?.toString() : _screenId;
-      _openRuntime(loaded.data, screenId);
+      if (!reopen && _error == null && _loaded != null && mapEquals(_loaded!.files, loaded.files)) return;
+      final uses = loaded.data['uses'];
+      if (uses is! Map<String, dynamic>) {
+        throw const FormatException('app.yaml: uses is missing. An app without services needs uses: {}.');
+      }
+      final screenId = loaded.screens.containsKey(_screenId) ? _screenId : loaded.data['entry_screen'] as String;
+      final capabilities = {for (final c in FakeDesktop.capabilitiesFor(uses)) c: _capabilities[c] ?? true};
+      _open(loaded, screenId, capabilities);
       setState(() {
         _loaded = loaded;
-        _app = app;
         _error = null;
-        _capabilities = {for (final c in used) c: _capabilities[c] ?? true};
+        _capabilities = capabilities;
         _screenId = screenId;
         _generation++;
         _reloadedAt = DateTime.now();
@@ -132,53 +134,76 @@ class _PreviewPageState extends State<PreviewPage> {
     }
   }
 
-  /// Opens the screen in the Rust runtime when the app has `uses`, as web and mobile do. Throws
-  /// and keeps the last screen when the runtime rejects it.
-  void _openRuntime(Map<String, dynamic> data, String? screenId) {
-    RuntimeSession? session;
-    Map<String, dynamic>? tree;
-    if (data['uses'] case final Map uses) {
-      if (uses.isNotEmpty) throw const FormatException("The preview can't simulate services yet.");
-      final library = File(
-        Platform.environment['MESHINE_RUNTIME'] ??
-            p.join(widget.workspace.root, 'runtime/target/debug/libmeshine_runtime.so'),
-      );
-      if (!library.existsSync()) throw const FormatException('Run cargo build in runtime/ first.');
-      session = RuntimeSession(DynamicLibrary.open(library.path));
-      try {
-        final bundle = {...data, 'entry_screen': screenId};
-        tree = session.send({'op': 'load_bundle', 'id': data['app']['id'], 'bundle': bundle})['tree'];
-      } catch (_) {
-        session.dispose();
-        rethrow;
-      }
-    }
-    _session?.dispose();
-    _session = session;
-    _tree = tree;
-  }
+  /// Opens the screen in the Rust runtime with the fake desktop's services. Throws and keeps
+  /// the last screen when the runtime rejects it.
+  void _open(LoadedApp loaded, String? screenId, Map<String, bool> capabilities) {
+    final library = File(
+      Platform.environment['MESHINE_RUNTIME'] ??
+          p.join(widget.workspace.root, 'runtime/target/debug/libmeshine_runtime.so'),
+    );
+    if (!library.existsSync()) throw const FormatException('Run cargo build in runtime/ first.');
+    RuntimeSession session() => RuntimeSession(DynamicLibrary.open(library.path));
+    final id = loaded.data['app']['id'] as String;
+    final bundle = {...loaded.data, 'entry_screen': screenId};
+    final offered = [
+      {'id': id, 'enabled': true, 'manifest': true, 'requires': bundle['requires']},
+      for (final entry in capabilities.entries)
+        {'id': entry.key, 'enabled': entry.value, 'key_exchange': FakeDesktop.keyExchange},
+    ];
 
-  void _send(Map<String, dynamic> command) {
+    // The controller only reports that an app failed, so load it here first for the reason.
+    final check = session();
     try {
-      final tree = _session!.send(command)['tree'] as Map<String, dynamic>;
-      setState(() => _tree = tree);
-    } on StateError catch (e) {
-      setState(() => _error = e.message);
+      final access =
+          check.send({
+                'op': 'request_access',
+                'id': id,
+                'capabilities': offered,
+                'optional': bundle['optional'],
+              })['access']
+              as List;
+      check.send({
+        'op': 'load_bundle',
+        'id': id,
+        'bundle': bundle,
+        'providers': {if (access.isNotEmpty) FakeDesktop.describe: FakeDesktop.catalog},
+      });
+    } finally {
+      check.dispose();
     }
+
+    _running?.close();
+    _running = PropertyApp(
+      id: id,
+      open: session,
+      host: (
+        capabilities: () async => offered,
+        manifest: () async => bundle,
+        invoke: (_, procedure, payload) => _desktop.call(procedure, payload),
+      ),
+      onState: (state) {
+        // There is nothing to protect on a fake desktop.
+        if (state is PropertyConsent) return state.allow();
+        setState(() {
+          _state = state;
+          // An error also makes the next save open the app again.
+          if (state case PropertyFailed(:final error)) {
+            _error = error is StateError ? error.message : '${error ?? 'The app stopped.'}';
+          }
+        });
+      },
+    );
   }
 
   void _chooseScreen(String? id) {
     // Kept when the runtime rejects the screen, so a reload opens it once it is fixed.
     _screenId = id;
-    try {
-      _openRuntime(_app!.data, id);
-      setState(() {
-        _error = null;
-        _generation++;
-      });
-    } on StateError catch (e) {
-      setState(() => _error = e.message);
-    }
+    _load(reopen: true);
+  }
+
+  void _chooseCapabilities(Map<String, bool> capabilities) {
+    setState(() => _capabilities = capabilities);
+    _load(reopen: true);
   }
 
   void _chooseApp(String? name) {
@@ -186,10 +211,9 @@ class _PreviewPageState extends State<PreviewPage> {
     _appName = name;
     _screenId = null;
     _loaded = null;
-    _app = null;
-    _session?.dispose();
-    _session = null;
-    _tree = null;
+    _running?.close();
+    _running = null;
+    _state = null;
     _capabilities = {};
     _desktop.clearCalls();
     _load();
@@ -218,8 +242,7 @@ class _PreviewPageState extends State<PreviewPage> {
   }
 
   Widget _panel(BuildContext context) {
-    final app = _app;
-    final screens = (app?.data['screens'] as Map?)?.keys.map((k) => k.toString()).toList() ?? const <String>[];
+    final screens = _loaded?.screens.keys.toList() ?? const <String>[];
     return DefaultTabController(
       length: 2,
       child: Padding(
@@ -274,7 +297,7 @@ class _PreviewPageState extends State<PreviewPage> {
                     FilterChip(
                       label: Text(entry.key),
                       selected: entry.value,
-                      onSelected: (on) => setState(() => _capabilities = {..._capabilities, entry.key: on}),
+                      onSelected: (on) => _chooseCapabilities({..._capabilities, entry.key: on}),
                     ),
                 ],
               ),
@@ -304,7 +327,8 @@ class _PreviewPageState extends State<PreviewPage> {
           children: [
             Expanded(
               child: Text(
-                'Fake desktop: ${_desktop.locked ? 'locked' : 'unlocked'} · brightness ${_desktop.brightness.round()}'
+                'Fake desktop: ${_desktop.locked ? 'locked' : 'unlocked'} · volume ${_desktop.volume}'
+                ' · brightness ${_desktop.brightness}'
                 ' · ${_desktop.muted ? 'muted' : 'sound on'} · ${_desktop.playing ? 'playing' : 'paused'}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -371,7 +395,7 @@ class _PreviewPageState extends State<PreviewPage> {
                   final call = calls[i];
                   final t = call.time;
                   final time = '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';
-                  final arg = call.arg == null ? '' : ' (${call.arg})';
+                  final arg = ' (${call.payload})';
                   final answer = call.error != null ? 'error: ${call.error}' : '→ ${call.result}';
                   return Padding(
                     padding: const EdgeInsets.symmetric(vertical: 3),
@@ -387,9 +411,6 @@ class _PreviewPageState extends State<PreviewPage> {
   }
 
   Widget _phone(BuildContext context) {
-    final app = _app;
-    final screen = app?.screen(_screenId ?? '');
-    final appDirectory = _appName == null ? null : widget.workspace.appDirectory(_appName!);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -414,24 +435,17 @@ class _PreviewPageState extends State<PreviewPage> {
             child: Theme(
               data: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
               child: Scaffold(
-                appBar: AppBar(title: Text(app?.name ?? '')),
-                body: app == null || screen == null || appDirectory == null
-                    ? const Center(child: Text('No screen to show'))
-                    : _tree != null
-                    ? SingleChildScrollView(
-                        key: ValueKey('$_appName/$_screenId/$_generation'),
-                        padding: const EdgeInsets.all(16),
-                        child: RuntimeTree(tree: _tree!, onCommand: _send),
-                      )
-                    : ManifestScreenView(
-                        key: ValueKey('$_appName/$_screenId/$_generation'),
-                        app: app,
-                        screen: screen,
-                        context: {'capabilities': _capabilities},
-                        caller: _desktop.call,
-                        errorUri: (e) => e.toString(),
-                        loadFile: (path) => File(p.join(appDirectory, path)).readAsBytes(),
-                      ),
+                appBar: AppBar(title: Text(_loaded?.data['app']['name'] as String? ?? '')),
+                body: switch (_state) {
+                  PropertyReady(:final tree, :final send) => SingleChildScrollView(
+                    key: ValueKey('$_appName/$_screenId/$_generation'),
+                    padding: const EdgeInsets.all(16),
+                    child: RuntimeTree(tree: tree, onCommand: send),
+                  ),
+                  PropertyFailed() || PropertyOutdated() => const Center(child: Text('The app stopped')),
+                  null => const Center(child: Text('No screen to show')),
+                  _ => const Center(child: CircularProgressIndicator()),
+                },
               ),
             ),
           ),

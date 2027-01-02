@@ -36,7 +36,7 @@ body:
 Validate entry references, unique widget IDs, widget properties and service
 members before dispatch. Resolve paths only within the registered bundle.
 The first prototype reads a single [counter screen](../examples/runtime/counter.yaml).
-See [component syntax](reactivity.md#reusable-components). Migration from include blocks remains open.
+See [component syntax](reactivity.md#reusable-components).
 
 ## Meshine registration today
 
@@ -72,6 +72,14 @@ a widget's children. A separate heading stays, so prefer the control's own
 `label`. A screen whose `body` itself uses a missing service can't open. Once offered, an optional service must keep answering like any
 other. Aliases can contain letters, digits, `_` and `-`.
 
+A widget can come from another file of the app. The fields beside `include`
+replace the file's own.
+
+```yaml
+- include: ../parts/volume.yaml
+  if: shown
+```
+
 An app that uses no services sets `uses: {}` and leaves out `requires`. It
 opens without asking for access. See the [widget gallery](../examples/gallery/app.yaml).
 
@@ -82,7 +90,7 @@ Meshine resolves the file list into a map keyed by screen ID before
 returning the enabled app. The registration envelope stays outside the
 screen language.
 
-The web and mobile clients open any manifest that has `uses` with the shared
+The web and mobile clients open every manifest with the shared
 [property app](bridges.md#property-apps) controller. It fetches the resolved
 JSON and passes it to `load_bundle`. Reserve `load` for trusted local YAML.
 

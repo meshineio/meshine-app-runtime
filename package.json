@@ -13,9 +13,6 @@
     "runtime/Cargo.lock",
     "runtime/src"
   ],
-  "dependencies": {
-    "yaml": "^2.8.1"
-  },
   "peerDependencies": {
     "vue": "^3.5.0"
   },

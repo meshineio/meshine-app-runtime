@@ -2,37 +2,37 @@
 
 Renders Meshine apps from YAML manifests on web (Vue) and mobile (Flutter).
 
-An app is a folder with an `app.yaml` and its screens. Screens are built from ready-made blocks, which call
-procedures on your machine:
+An app is a folder with an `app.yaml` and its screens. A screen is made of widgets. They show and
+change values of services that your machine offers, and run their actions:
 
 ```yaml
 id: home
-title: Remote Control
+title: Sound
 
-layout:
-  type: grid
-  columns: 2
+body:
+  type: column
   children:
-    - id: lock
-      include: app-engine/blocks/confirm.yaml
-      label: Lock screen
-      confirm: Lock the screen now?
-      icon: lock
-      call: com.deskconn.remotecontrol.screen.lock
+    - type: slider
+      model: output.volume
+      label: "Volume: {{ output.volume }}%"
+      min: 0
+      max: 100
+    - type: switch
+      model: sound.muted
+      label: Mute
 ```
 
-See [`examples/`](examples) for complete apps, and [`blocks/`](blocks) for each block and its fields.
-
-Apps for the newer Rust runtime use widgets instead of blocks. The [widget gallery](examples/gallery/screens/home.yaml)
-shows every one, with YAML to copy.
+See the [widget gallery](examples/gallery/screens/home.yaml) for every widget, with YAML to copy, and
+[Remote Control](examples/remote-control) for an app that uses services. The [preview](packages/preview)
+runs them on your computer without a phone.
 
 ## Layout
 
 - `runtime/` contains the Rust crate and its native and WebAssembly entry points.
 - `bindings/js/` and `bindings/dart/` expose sessions without a UI framework.
-- `renderers/vue/` and `renderers/flutter/` render the resolved tree and support existing manifest apps.
+- `renderers/vue/` and `renderers/flutter/` render the resolved tree.
 - `examples/runtime/` contains shared YAML screens and service descriptions. Other example folders contain complete apps.
-- `blocks/` and `icons/` contain the existing manifest blocks and icon names.
+- `icons/` contains the icon names both renderers share.
 - `packages/preview/` contains the Flutter desktop preview.
 - `integration/` tests the runtime against an isolated Meshine daemon.
 
@@ -50,10 +50,9 @@ export MESHINE_RUNTIME="$PWD/runtime/target/debug/libmeshine_runtime.so"
 (cd renderers/flutter && flutter pub get && flutter test)
 ```
 
-## Experimental Rust runtime
+## Rust runtime
 
-See the [v0.1 design](docs/architecture.md) for the proposed shared core.
-The existing Vue and Flutter clients still use the format above.
+See the [v0.1 design](docs/architecture.md) for the shared core.
 
 Run the local counter from the repository root.
 
@@ -67,6 +66,6 @@ The counter prints the tree before and after two clicks. Explore
 [bindings and components](docs/reactivity.md), [services](docs/services.md),
 [JavaScript and Dart bindings](docs/bridges.md) and
 [Meshine integration](docs/manifest.md#meshine-registration-today).
-The shared renderers are opt-in. The isolated daemon integration test reads a real
+The isolated daemon integration test reads a real
 [process count](docs/manifest.md#read-only-resource-monitor-pilot) and
 simulates the audio, directory and temperature providers.

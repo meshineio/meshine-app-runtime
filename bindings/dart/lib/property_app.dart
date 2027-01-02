@@ -20,7 +20,15 @@ final class PropertyLoading extends PropertyAppState {
 }
 
 final class PropertyFailed extends PropertyAppState {
-  const PropertyFailed();
+  const PropertyFailed([this.error]);
+
+  /// What went wrong, for developer tools. Clients only offer a retry.
+  final Object? error;
+}
+
+/// The app has no `uses`, so it was written for the format this runtime replaced.
+final class PropertyOutdated extends PropertyAppState {
+  const PropertyOutdated();
 }
 
 final class PropertyConsent extends PropertyAppState {
@@ -66,10 +74,10 @@ final class PropertyApp {
     _session = null;
   }
 
-  void _fail() {
+  void _fail([Object? error]) {
     if (!_active) return;
     close();
-    onState(const PropertyFailed());
+    onState(PropertyFailed(error));
   }
 
   /// Empty for an app that requires nothing.
@@ -83,8 +91,8 @@ final class PropertyApp {
         'capabilities': capabilities,
         'optional': _optional,
       })['access'];
-    } catch (_) {
-      _fail();
+    } catch (e) {
+      _fail(e);
       rethrow;
     }
   }
@@ -101,6 +109,10 @@ final class PropertyApp {
       _session = open();
       final bundle = await host.manifest();
       if (!_active) return;
+      if (bundle is Map && bundle['uses'] == null) {
+        close();
+        return onState(const PropertyOutdated());
+      }
       _optional = bundle is Map ? bundle['optional'] : null;
       final access = await _check();
       _keyExchanges = {for (final a in access) a['capability']: a['key_exchange']};
@@ -129,8 +141,8 @@ final class PropertyApp {
       if (loaded['permission'] == null) return _start(routes, methods);
       // Nothing is read or run until the user approves.
       onState(PropertyConsent(loaded['permission'], () => _start(routes, methods)));
-    } catch (_) {
-      _fail();
+    } catch (e) {
+      _fail(e);
     }
   }
 
@@ -150,8 +162,8 @@ final class PropertyApp {
         for (final call in response['calls']) {
           act(call);
         }
-      } catch (_) {
-        _fail();
+      } catch (e) {
+        _fail(e);
       }
     }
 

@@ -7,24 +7,20 @@
   "scripts": {
     "audio": "npm --prefix ../../bindings/js run build && vite ../../ --open /renderers/vue/audio/",
     "test:wasm": "npm --prefix ../../bindings/js test",
-    "test:runtime": "npm run test:wasm && vitest run integration",
-    "test": "vitest run test/",
+    "test": "npm run test:wasm && vitest run integration",
     "typecheck": "vue-tsc --noEmit"
-  },
-  "dependencies": {
-    "yaml": "^2.8.1"
   },
   "peerDependencies": {
     "vue": "^3.5.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
-    "@vitejs/plugin-vue": "^5.2.4",
     "@vue/test-utils": "^2.4.6",
     "happy-dom": "^17.4.4",
     "typescript": "^5.8.3",
     "vitest": "^3.1.4",
     "vue": "^3.5.13",
-    "vue-tsc": "^2.2.10"
+    "vue-tsc": "^2.2.10",
+    "yaml": "^2.8.1"
   }
 }

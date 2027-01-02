@@ -244,4 +244,12 @@ void main() {
     expect((run.state as PropertyReady).tree['Button']['text'], '1');
     run.app.close();
   });
+
+  test('an app without uses needs updating', () async {
+    final run = _Run();
+    (run.fixture['manifest'] as Map).remove('uses');
+    run.app;
+    await pumpEventQueue();
+    expect(run.state, isA<PropertyOutdated>());
+  });
 }

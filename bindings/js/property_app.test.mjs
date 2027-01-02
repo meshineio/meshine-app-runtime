@@ -243,3 +243,9 @@ const silent = run()
 silent.offline = true
 await settle()
 assert.deepEqual(silent.state, { status: 'failed' })
+
+// An app in the format this runtime replaced.
+const old = run('app', fixture => { delete fixture.manifest.uses })
+await settle()
+assert.deepEqual(old.state, { status: 'outdated' })
+assert.equal(old.freed, 1)
