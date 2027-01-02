@@ -77,8 +77,8 @@ widget with YAML to copy. A test fails when a new widget is missing from it.
 | `progress` | `bind.value`, a percentage |
 | `component` | `id`, `name`, `bind`, `on`. See [components](#reusable-components). |
 
-A slider edits a writable service property or local integer state. Switches
-and selects edit local state. The runtime accepts an edit only through a
+A slider edits an integer, a switch a Boolean and a select any single value.
+Each can be local state or a writable service property. The runtime accepts an edit only through a
 visible widget that offers the value. Components cannot contain editable
 widgets. Images are embedded because a URL could send values from the
 screen to another server. An invalid image shows its `alt` text.

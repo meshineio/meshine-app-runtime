@@ -629,3 +629,113 @@ fn an_app_combines_capabilities_and_goes_without_optional_ones() {
     let (_, _, loaded) = open(&|f| f["manifest"]["optional"] = Value::Null);
     assert!(loaded["tree"].is_object());
 }
+
+#[test]
+fn switches_and_selects_change_a_providers_values() {
+    let provider = json!({"capability":"climate","service":{"id":"org.example.fan/1","properties":{
+        "on":{"type":"boolean","writable":true},"mode":{"type":"string","writable":true}}},
+        "routes":{"on":"org.example.climate.on.property","mode":"org.example.climate.mode.property"}});
+    let open = |provider: &Value, body: Value| {
+        let mut s = Session::new();
+        send(
+            &mut s,
+            json!({"op":"request_access","id":"fan","capabilities":[
+                {"id":"fan","enabled":true,"manifest":true,"requires":["climate"]},
+                {"id":"climate","enabled":true,"key_exchange":"org.example.climate.key.exchange"}]}),
+        );
+        let loaded = send(
+            &mut s,
+            json!({"op":"load_bundle","id":"fan","providers":{"org.example.climate.runtime.describe":[provider]},
+                "bundle":{"app":{"id":"fan"},"uses":{"fan":"org.example.fan/1"},"entry_screen":"main",
+                    "screens":{"main":{"id":"main","body":body}}}}),
+        );
+        (s, loaded)
+    };
+    let body = json!({"type":"column","children":[
+        {"type":"switch","model":"fan.on","label":"On"},
+        {"type":"select","model":"fan.mode","label":"Mode","options":[
+            {"label":"Quiet","value":"quiet"},{"label":"Fast","value":"fast"}]},
+        {"type":"text","if":"fan.on","text":"Running {{ fan.mode }}"}]});
+    let (mut s, loaded) = open(&provider, body);
+    assert_eq!(loaded["permission"], "read and change climate");
+    assert_eq!(loaded["tree"]["Column"][0]["Switch"]["status"], "Stale");
+    assert!(send(&mut s, json!({"op":"edit","model":"fan.on","value":true}))["error"].is_string());
+    let mut read = |model: &str, value: Value, revision: u64| {
+        let poll = send(&mut s, json!({"op":"poll_property","model":model}));
+        send(
+            &mut s,
+            json!({"op":"finish_property","id":poll["properties"][0]["id"],
+                "result":{"epoch":"a","revision":revision,"value":value}}),
+        )
+    };
+    // A value of another type is not a reading.
+    assert_eq!(read("fan.on", json!(1), 1)["properties_ready"], false);
+    read("fan.on", json!(false), 1);
+    let ready = read("fan.mode", json!("quiet"), 1);
+    assert_eq!(ready["properties_ready"], true);
+    assert_eq!(
+        ready["tree"]["Column"][0]["Switch"],
+        json!({"id":0,"model":"fan.on","label":"On","value":false})
+    );
+    assert_eq!(ready["tree"]["Column"][1]["Select"]["selected"], 0);
+
+    let edited = send(&mut s, json!({"op":"edit","model":"fan.on","value":true}));
+    assert_eq!(edited["tree"]["Column"][0]["Switch"]["status"], "Pending");
+    assert_eq!(edited["tree"]["Column"][2]["Text"], "Running quiet");
+    let request = &edited["properties"][0];
+    assert_eq!(
+        request["payload"],
+        json!({"epoch":"a","base_revision":1,"value":true})
+    );
+    let refused = send(
+        &mut s,
+        json!({"op":"finish_property","id":request["id"],"result":{"rejected":true}}),
+    );
+    assert_eq!(refused["tree"]["Column"][0]["Switch"]["value"], false);
+    assert!(refused["tree"]["Column"][0]["Switch"]["status"]["Error"].is_string());
+
+    for value in [json!("silent"), json!(1)] {
+        let edit = json!({"op":"edit","model":"fan.mode","value":value});
+        assert!(send(&mut s, edit)["error"].is_string());
+    }
+    let edited = send(
+        &mut s,
+        json!({"op":"edit","model":"fan.mode","value":"fast"}),
+    );
+    assert_eq!(edited["properties"][0]["payload"]["value"], "fast");
+    let done = send(
+        &mut s,
+        json!({"op":"finish_property","id":edited["properties"][0]["id"],"result":{"epoch":"a","revision":2,"value":"fast"}}),
+    );
+    assert_eq!(done["tree"]["Column"][1]["Select"]["selected"], 1);
+    assert_eq!(done["tree"]["Column"][1]["Select"].get("status"), None);
+
+    // An option the provider would never accept is a mistake in the app.
+    let mut speed = provider.clone();
+    speed["service"]["properties"]["on"] =
+        json!({"type":"integer","writable":true,"min":0,"max":3});
+    for (value, valid) in [(3, true), (5, false)] {
+        let body = json!({"type":"select","model":"fan.on","label":"Speed",
+            "options":[{"label":"Speed","value":value}]});
+        assert_eq!(open(&speed, body).1["error"].is_null(), valid);
+    }
+
+    // Showing a value doesn't ask to change it.
+    let text = json!({"type":"text","text":"{{ fan.on }}"});
+    let (_, loaded) = open(&provider, text);
+    assert_eq!(loaded["permission"], "read climate");
+    assert_eq!(loaded["routes"].as_object().unwrap().len(), 1);
+    let mut list = provider.clone();
+    list["service"]["properties"]["on"]["type"] = json!("list");
+    let wrong = json!({"type":"slider","model":"fan.on","min":0,"max":1});
+    for (provider, body) in [
+        (&list, json!({"type":"text","text":"{{ fan.mode }}"})),
+        (&provider, wrong),
+        (
+            &provider,
+            json!({"type":"switch","model":"fan.mode","label":"Mode"}),
+        ),
+    ] {
+        assert!(open(provider, body).1["error"].is_string());
+    }
+}

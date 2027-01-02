@@ -62,15 +62,12 @@ impl Runtime {
         let screen = &mut self.screen;
         let reads = screen.reads.borrow();
         for (alias, service) in &screen.services {
-            for (name, property) in service.properties.iter().filter(|(_, p)| p.writable) {
+            for (name, property) in service.properties.iter().filter(|(_, p)| p.editable()) {
                 let model = format!("{alias}.{name}");
-                if (reads.contains(&model) || reads.contains(alias))
-                    && let crate::Value::Integer(value) = property.placeholder()
-                {
-                    screen
-                        .bindings
-                        .entry(model)
-                        .or_insert_with(|| Binding::new(value, property.min, property.max));
+                if reads.contains(&model) || reads.contains(alias) {
+                    screen.bindings.entry(model).or_insert_with(|| {
+                        Binding::new(property.placeholder(), property.min, property.max)
+                    });
                 }
             }
         }
@@ -353,12 +350,8 @@ pub(crate) fn load_properties(
                 .get(name)
                 .filter(|route| access.permits(route, ".property"))
                 .ok_or("Missing property route in the provider's namespace")?;
-            if !matches!(property.kind, crate::service::Type::Integer)
-                || !property.writable
-                || name.is_empty()
-                || name.contains('.')
-            {
-                return Err("Expected a writable integer property".into());
+            if !property.editable() || name.is_empty() || name.contains('.') {
+                return Err("Expected a writable property".into());
             }
             // Models remain stale until the first revisioned observation.
             snapshot.insert(name.clone(), property.placeholder());

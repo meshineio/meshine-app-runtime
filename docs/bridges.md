@@ -73,7 +73,9 @@ exercise the native bridge with real Rust screens. With the same
 `MESHINE_RUNTIME` environment variable, run `flutter pub get` and
 `flutter test integration/tree_test.dart` in `renderers/flutter/`.
 
-## Revisioned integer providers
+## Revisioned providers
+
+A writable property is an integer, a Boolean or a string of up to 1,024 bytes.
 
 For each approved model, supply an exact route in the host. A route accepts
 `null` for an empty read or an edit object and returns decoded JSON. It
@@ -113,7 +115,7 @@ capability list as `{"op":"request_access","id":"...","capabilities":[...],"opti
 with the manifest's `optional` list.
 The response's `access` lists each available capability with its key exchange
 and catalog procedure. Use this instead of
-explicit grants for a screen composed of writable integer controls.
+explicit grants for a screen composed of writable controls.
 The provider supplies the service ID and schema, its capability ID and
 opaque property routes. The manifest supplies aliases and versioned IDs
 in `uses`. An alias can differ from the provider name.

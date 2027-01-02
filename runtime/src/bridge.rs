@@ -199,8 +199,8 @@ impl Session {
                 model,
                 value,
                 revision,
-            } => match (value.as_i64(), revision.as_u64()) {
-                (Some(value), Some(revision)) => app.observe(&model, value, revision),
+            } => match (serde_json::from_value::<Value>(value), revision.as_u64()) {
+                (Ok(value), Some(revision)) => app.observe(&model, value, revision),
                 _ => {
                     app.disconnect(&model)?;
                     Err("Invalid observation".into())

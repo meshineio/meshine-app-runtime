@@ -207,7 +207,7 @@ pub enum Node {
         #[serde(skip_serializing_if = "Option::is_none")]
         confirm: Option<String>,
         disabled: bool,
-        /// Ready unless the button's own action is running or failed.
+        /// Left out of the JSON when ready, for widgets other than sliders.
         #[serde(skip_serializing_if = "Status::is_ready")]
         status: Status,
     },
@@ -227,6 +227,8 @@ pub enum Node {
         model: String,
         label: String,
         value: bool,
+        #[serde(skip_serializing_if = "Status::is_ready")]
+        status: Status,
     },
     Select {
         id: usize,
@@ -234,6 +236,8 @@ pub enum Node {
         label: String,
         options: Vec<Choice>,
         selected: Option<usize>,
+        #[serde(skip_serializing_if = "Status::is_ready")]
+        status: Status,
     },
     Progress {
         value: i64,
@@ -688,7 +692,9 @@ impl Kind {
                 if min >= max
                     || step < 1
                     || max.checked_sub(*min).is_none_or(|range| range % step != 0)
-                    || binding.is_some_and(|b| !b.contains(*min) || !b.contains(*max))
+                    || binding.is_some_and(|b| {
+                        !b.contains(&Value::Integer(*min)) || !b.contains(&Value::Integer(*max))
+                    })
                 {
                     return Err(format!("Invalid slider range for '{model}'"));
                 }
@@ -889,16 +895,13 @@ impl Runtime {
             }
             service.check_snapshot(&snapshot)?;
             for (name, property) in &service.properties {
-                if models.contains(format!("{alias}.{name}").as_str())
-                    && property.writable
-                    && let Value::Integer(value) = snapshot[name]
-                {
+                if models.contains(format!("{alias}.{name}").as_str()) && property.editable() {
                     if name.contains('.') || name.is_empty() {
                         return Err(format!("Invalid property '{name}'"));
                     }
                     screen.bindings.insert(
                         format!("{alias}.{name}"),
-                        Binding::new(value, property.min, property.max),
+                        Binding::new(snapshot[name].clone(), property.min, property.max),
                     );
                 }
             }
@@ -966,7 +969,7 @@ impl Runtime {
         let result = checked.and_then(|mut values| {
             for (name, value) in &mut values {
                 if let Some(binding) = self.screen.bindings.get(&format!("{alias}.{name}")) {
-                    *value = Value::Integer(binding.display());
+                    *value = binding.display().clone();
                 }
             }
             self.replace(alias, Value::Object(values))
