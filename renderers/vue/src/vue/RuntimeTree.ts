@@ -33,8 +33,10 @@ export type RuntimeInput =
   | { op: 'click'; id: string }
   | { op: 'edit'; model: string; value: RuntimeValue }
 
+// Controls use Bootstrap's classes, so they follow the host's theme.
 const stack = { display: 'flex', flexDirection: 'column', gap: '12px' } as const
 const inline = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' } as const
+const press = { padding: '6px 16px', borderRadius: '8px' }
 
 function drawIcon(name: string): VNode | null {
   const paths = manifestIcons[name]
@@ -57,19 +59,19 @@ const RuntimeButton = defineComponent({
       if (asking.value && confirm !== undefined) {
         return h('div', { role: 'alertdialog', 'aria-label': confirm, style: inline }, [
           h('span', confirm),
-          h('button', { type: 'button', onClick: () => { asking.value = false } }, 'Cancel'),
+          h('button', { type: 'button', class: 'btn btn-outline-secondary', style: press, onClick: () => { asking.value = false } }, 'Cancel'),
           h('button', {
-            type: 'button', disabled, onClick: () => { asking.value = false; emit('activate') },
+            type: 'button', class: 'btn btn-primary', style: press, disabled, onClick: () => { asking.value = false; emit('activate') },
           }, text),
         ])
       }
       const button = h('button', {
-        type: 'button', disabled, 'aria-busy': status === 'Pending',
-        style: { width: props.fill ? '100%' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
+        type: 'button', class: 'btn btn-primary', disabled, 'aria-busy': status === 'Pending',
+        style: { ...press, width: props.fill ? '100%' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
         onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
       }, icon === undefined ? text : [drawIcon(icon), text])
       return h('div', { style: { alignSelf: 'start' } }, [
-        button, typeof status === 'object' ? h('div', { role: 'alert' }, status.Error) : null,
+        button, typeof status === 'object' ? h('div', { role: 'alert', class: 'text-danger small' }, status.Error) : null,
       ])
     }
   },
@@ -111,9 +113,9 @@ export const RuntimeTree = defineComponent({
       }
       if ('Switch' in node) {
         const { id, model, label, value } = node.Switch
-        return h('label', { key: 'switch:' + id, style: inline }, [
+        return h('label', { key: 'switch:' + id, class: 'form-check form-switch m-0' }, [
           h('input', {
-            type: 'checkbox', role: 'switch', checked: value,
+            type: 'checkbox', role: 'switch', class: 'form-check-input', checked: value,
             onChange: (event: Event) => emit('command', {
               op: 'edit', model, value: (event.target as HTMLInputElement).checked,
             }),
@@ -123,9 +125,10 @@ export const RuntimeTree = defineComponent({
       }
       if ('Select' in node) {
         const { id, model, label, options, selected } = node.Select
-        return h('label', { key: 'select:' + id, style: inline }, [
+        return h('label', { key: 'select:' + id, style: { ...stack, gap: '4px', width: '100%', maxWidth: '320px' } }, [
           label,
           h('select', {
+            class: 'form-select',
             onChange: (event: Event) => {
               const option = options[Number((event.target as HTMLSelectElement).value)]
               if (option) emit('command', { op: 'edit', model, value: option.value })
@@ -136,12 +139,12 @@ export const RuntimeTree = defineComponent({
           ]),
         ])
       }
-      if ('Progress' in node) return h('progress', { max: 100, value: node.Progress.value, style: { width: '100%' } })
+      if ('Progress' in node) return h('progress', { max: 100, value: node.Progress.value, style: { width: '100%', accentColor: 'var(--bs-blue)' } })
       const { model, label, min, max, step, value, status } = node.Slider
       return h('div', { key: 'slider:' + node.Slider.id }, [
         label === undefined ? null : h('div', label),
         h('input', {
-          type: 'range', 'aria-label': label ?? model, min, max, step: step ?? 1,
+          type: 'range', class: 'form-range', 'aria-label': label ?? model, min, max, step: step ?? 1,
           style: { width: '100%' },
           value: Math.min(max, Math.max(min, value)), 'aria-valuetext': String(value),
           disabled: status === 'Stale', 'aria-busy': status === 'Pending',
@@ -149,7 +152,7 @@ export const RuntimeTree = defineComponent({
             op: 'edit', model, value: (event.target as HTMLInputElement).valueAsNumber,
           }),
         }),
-        typeof status === 'object' ? h('span', { role: 'alert' }, status.Error) : null,
+        typeof status === 'object' ? h('span', { role: 'alert', class: 'text-danger small' }, status.Error) : null,
       ])
     }
     return () => draw(props.tree)
