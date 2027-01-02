@@ -606,6 +606,36 @@ fn an_app_combines_capabilities_and_goes_without_optional_ones() {
             1
         );
     }
+    // A service can be optional although its capability offers others.
+    let scene = |f: &mut Value| f["manifest"]["uses"]["scene"] = json!("org.other.scene/1");
+    assert!(open(&scene).2["error"].is_string());
+    let (_, granted, loaded) = open(&|f| {
+        scene(f);
+        f["manifest"]["optional"] = json!(["lamps", "org.other.scene/1"]);
+        let row = &mut f["manifest"]["screens"]["main"]["body"]["children"][2]["children"];
+        row.as_array_mut()
+            .unwrap()
+            .push(json!({"type":"text","text":"{{ scene.name }}"}));
+    });
+    assert_eq!(granted, 3);
+    assert_eq!(
+        loaded["tree"]["Column"][2]["Row"].as_array().unwrap().len(),
+        5
+    );
+    // One it can't read is missing too, even when the capability is required.
+    let unreadable = |f: &mut Value| {
+        f["providers"]["org.example.climate.runtime.describe"][1]["stream"] = json!(true);
+        f["manifest"]["screens"]["main"]["body"]["children"]
+            .as_array_mut()
+            .unwrap()
+            .remove(1);
+    };
+    assert!(open(&unreadable).2["error"].is_string());
+    let (_, _, loaded) = open(&|f| {
+        unreadable(f);
+        f["manifest"]["optional"] = json!(["lamps", "org.example.vent/1"]);
+    });
+    assert!(loaded["error"].is_null(), "{}", loaded["error"]);
     // Entries the app doesn't use can't break it.
     let (_, _, loaded) = open(&|f| {
         let unused =

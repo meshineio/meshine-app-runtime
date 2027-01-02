@@ -54,7 +54,8 @@ uses: { audio: io.meshine.audio/1 }
 
 `requires` names the capabilities that must be enabled, such as `audio`. The
 daemon won't enable the app without them. `optional` names those the app can
-do without.
+do without. It can also name one service, such as `io.meshine.lock-status/1`,
+whose capability is needed for something else.
 
 ```yaml
 requires: [audio-volume, audio]
