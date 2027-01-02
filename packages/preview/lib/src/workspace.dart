@@ -43,7 +43,7 @@ class Workspace {
     }
   }
 
-  /// The apps as `<source>/<folder>`, such as `examples/remote-control` or
+  /// The apps as `<source>/<folder>`, such as `examples/gallery` or
   /// `installed/remote-control`: each folder with an `app.yaml` in a source.
   List<String> apps() {
     final apps = <String>[];

@@ -9,6 +9,17 @@ app:
 api:
   key_exchange: com.deskconn.remotecontrol.key.exchange
 
+# Each desktop shows what it has. Xfce can lock the screen but not tell whether it's locked.
+optional: [media-player, audio-volume, audio, brightness, screen, io.meshine.lock-status/1]
+
+uses:
+  media: io.meshine.media/1
+  output: io.meshine.audio/1
+  sound: io.meshine.mute/1
+  display: io.meshine.display/1
+  lock: io.meshine.lock/1
+  status: io.meshine.lock-status/1
+
 entry_screen: home
 
 screens:

@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  final workspace = Workspace.find(Directory.current.path)!;
+  final found = Workspace.find(Directory.current.path)!;
+  // The Remote Control here still uses blocks.
+  final workspace = Workspace(found.root, installedDirectory: p.absolute('test/apps'));
 
   group('Workspace', () {
     test('finds the repository and its example apps', () {
@@ -28,7 +30,7 @@ void main() {
     });
 
     test('lists the capabilities Remote Control checks', () {
-      final loaded = LoadedApp.load(workspace.appDirectory('examples/remote-control'));
+      final loaded = LoadedApp.load(workspace.appDirectory('installed/remote-control'));
       expect(capabilitiesUsed(loaded.data), ['screen', 'brightness', 'audio', 'media-player']);
     });
   });
@@ -245,7 +247,7 @@ layout:
     await tester.tap(find.text('examples/gallery').first);
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
-      await tester.tap(find.text('examples/remote-control').last);
+      await tester.tap(find.text('installed/remote-control').last);
       await tester.pump();
       await Future<void>.delayed(const Duration(milliseconds: 400));
     });
