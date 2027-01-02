@@ -32,15 +32,13 @@ await new Promise((resolve, reject) => {
       if (status === 'failed') reject(new Error('Access ended'))
       if (status === 'consent') allow()
       if (status !== 'ready') return
-      const [volume, mute, ...others] = tree.Column
+      const [mute, volume, ...others] = tree.Grid.children
       assert.deepEqual(others, [])
-      assert.equal(volume.Slider.label, 'Volume: 50%')
+      assert.equal(volume.Card[0].Slider.label, 'Volume: 50%')
       if (!edited) {
         edited = true
-        assert.equal(mute.Switch.value, false)
-        send({ op: 'edit', model: 'sound.muted', value: true })
-      } else if (!mute.Switch.status) {
-        assert.equal(mute.Switch.value, true)
+        send({ op: 'click', id: mute.Button.id })
+      } else if (mute.Button.text === 'Unmute') {
         close()
         resolve()
       }

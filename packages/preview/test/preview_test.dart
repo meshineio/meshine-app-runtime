@@ -283,9 +283,11 @@ body:
 
     expect(find.text('Midnight City'), findsOneWidget);
     expect(find.text('Volume: 45%'), findsOneWidget);
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.text('Mute'));
     await answer(tester);
+    expect(find.text('Unmute'), findsOneWidget);
     expect(find.textContaining('· muted ·'), findsOneWidget);
+    await tester.ensureVisible(find.text('Next'));
     await tester.tap(find.text('Next'));
     await answer(tester);
     expect(find.text('Dreams'), findsOneWidget);
