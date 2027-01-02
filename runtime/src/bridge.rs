@@ -78,7 +78,8 @@ use wasm_bindgen::prelude::*;
 pub struct Session {
     runtime: Option<Runtime>,
     properties: crate::property::Properties,
-    access: Option<crate::access::Access>,
+    /// None until requested. The inner value is None for an app that requires nothing.
+    access: Option<Option<crate::access::Access>>,
     provider_mode: bool,
 }
 
@@ -142,7 +143,7 @@ impl Session {
                     }
                     let access = self.access.as_ref().ok_or("Request access first")?;
                     let (runtime, models, writable) =
-                        crate::bundle::load_properties(&id, bundle, providers, access)?;
+                        crate::bundle::load_properties(&id, bundle, providers, access.as_ref())?;
                     self.provider_mode = true;
                     for alias in models.as_object().into_iter().flatten().map(|(key, _)| key) {
                         if !alias.contains('.') {

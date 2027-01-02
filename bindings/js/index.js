@@ -82,11 +82,12 @@ export function openPropertyApp({ id, open, host, onState }) {
       if (!active) return opened.free()
       session = opened
       access = await check()
-      const providers = await call(access.describe, null)
+      const providers = access ? await call(access.describe, null) : []
       const bundle = await host.manifest()
       if (!active) return
       const loaded = sendRuntime(session, { op: 'load_bundle', id, bundle, providers })
       const routes = propertyRoutes(loaded, (_, route, payload) => call(route, payload))
+      if (!access) return start(routes)
       // Nothing is read until the user approves.
       onState({ status: 'consent', capability: access.capability, writable: loaded.writable, allow: () => start(routes) })
     } catch {
@@ -115,6 +116,7 @@ export function openPropertyApp({ id, open, host, onState }) {
       if (waiting++ === 15) return fail()
       for (const model of routes.keys()) send({ op: 'poll_property', model })
     }
+    if (!routes.size) return send({ op: 'render' })
     timer = setInterval(poll, 2000)
     poll()
   }

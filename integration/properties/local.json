@@ -1,0 +1,33 @@
+{
+  "id": "counter",
+  "capabilities": [
+    {
+      "id": "counter",
+      "enabled": true,
+      "manifest": true
+    }
+  ],
+  "manifest": {
+    "app": {
+      "id": "counter"
+    },
+    "entry_screen": "main",
+    "uses": {},
+    "screens": {
+      "main": {
+        "id": "main",
+        "state": {
+          "count": 0
+        },
+        "body": {
+          "type": "button",
+          "id": "add",
+          "text": "{{ count }}",
+          "on": {
+            "click": "count += 1"
+          }
+        }
+      }
+    }
+  }
+}

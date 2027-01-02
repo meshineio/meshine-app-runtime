@@ -71,7 +71,8 @@ final class PropertyApp {
     onState(const PropertyFailed());
   }
 
-  Future<Map<String, dynamic>> _check() async {
+  /// Null for an app that requires nothing.
+  Future<Map<String, dynamic>?> _check() async {
     final capabilities = await host.capabilities();
     if (!_active) throw StateError('Closed');
     try {
@@ -93,12 +94,13 @@ final class PropertyApp {
     try {
       _session = open();
       final access = await _check();
-      _keyExchange = access['key_exchange'];
-      final providers = await _call(access['describe'], null);
+      if (access != null) _keyExchange = access['key_exchange'];
+      final providers = access == null ? const [] : await _call(access['describe'], null);
       final bundle = await host.manifest();
       if (!_active) return;
       final loaded = _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers});
       final routes = propertyRoutes(loaded, (_, route, payload) => _call(route, payload));
+      if (access == null) return _start(routes);
       // Nothing is read until the user approves.
       onState(PropertyConsent(access['capability'], () => _start(routes), writable: loaded['writable']));
     } catch (_) {
@@ -131,6 +133,7 @@ final class PropertyApp {
       }
     }
 
+    if (routes.isEmpty) return send({'op': 'render'});
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
     poll();
   }
