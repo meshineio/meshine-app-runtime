@@ -32,7 +32,7 @@ enum Request {
 struct State {
     epoch: String,
     revision: u64,
-    value: i64,
+    value: crate::Value,
     #[serde(default)]
     conflict: bool,
 }
@@ -130,7 +130,12 @@ impl Properties {
             || state.epoch.len() > 128
             || state.revision == 0
             || state.revision > 9_007_199_254_740_991
-            || state.value.unsigned_abs() > 9_007_199_254_740_991
+            || matches!(state.value, crate::Value::Integer(n) if n.unsigned_abs() > 9_007_199_254_740_991)
+            || app
+                .screen
+                .bindings
+                .get(model)
+                .is_none_or(|b| !b.contains(&state.value))
             || (!writing && state.conflict)
         {
             return app.disconnect(model);

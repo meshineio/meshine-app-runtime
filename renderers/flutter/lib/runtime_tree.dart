@@ -65,35 +65,46 @@ class RuntimeTree extends StatelessWidget {
         );
       case 'Switch':
         final value = data['value'] as bool;
+        final status = data['status'];
+        final stale = status == 'Stale';
         void change(bool value) => onCommand({'op': 'edit', 'model': data['model'], 'value': value});
         // Unlike a list tile, this fits a narrow grid cell.
-        return MergeSemantics(
-          key: ValueKey('switch:${data["id"]}'),
-          child: InkWell(
-            canRequestFocus: false,
-            onTap: () => change(!value),
-            child: Wrap(
-              spacing: _gap,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Switch(value: value, onChanged: change),
-                Text(data['label'] as String),
-              ],
+        return _withStatus(
+          ValueKey('switch:${data["id"]}'),
+          status,
+          MergeSemantics(
+            child: InkWell(
+              canRequestFocus: false,
+              onTap: stale ? null : () => change(!value),
+              child: Wrap(
+                spacing: _gap,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Switch(value: value, onChanged: stale ? null : change),
+                  Text(data['label'] as String),
+                ],
+              ),
             ),
           ),
         );
       case 'Select':
         final options = data['options'] as List;
-        return DropdownButtonFormField<int>(
-          key: ValueKey('select:${data["id"]}'),
-          isExpanded: true,
-          initialValue: data['selected'] as int?,
-          decoration: InputDecoration(labelText: data['label'] as String, border: const OutlineInputBorder()),
-          items: [
-            for (final (i, option) in options.indexed)
-              DropdownMenuItem(value: i, child: Text(option['label'] as String)),
-          ],
-          onChanged: (i) => onCommand({'op': 'edit', 'model': data['model'], 'value': options[i!]['value']}),
+        final status = data['status'];
+        return _withStatus(
+          ValueKey('select:${data["id"]}'),
+          status,
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            initialValue: data['selected'] as int?,
+            decoration: InputDecoration(labelText: data['label'] as String, border: const OutlineInputBorder()),
+            items: [
+              for (final (i, option) in options.indexed)
+                DropdownMenuItem(value: i, child: Text(option['label'] as String)),
+            ],
+            onChanged: status == 'Stale'
+                ? null
+                : (i) => onCommand({'op': 'edit', 'model': data['model'], 'value': options[i!]['value']}),
+          ),
         );
       case 'Progress':
         return LinearProgressIndicator(value: ((data['value'] as int) / 100).clamp(0.0, 1.0));
@@ -127,6 +138,17 @@ class RuntimeTree extends StatelessWidget {
         throw FormatException('Unknown runtime node ${entry.key}');
     }
   }
+
+  // The control keeps its place, so a menu or animation survives a status change.
+  Widget _withStatus(Key key, Object? status, Widget control) => Column(
+    key: key,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      control,
+      if (status is Map) Semantics(liveRegion: true, child: Text(status['Error'] as String)),
+    ],
+  );
 
   @override
   // Sliders need an ink surface from this Material library, whichever one the host uses.

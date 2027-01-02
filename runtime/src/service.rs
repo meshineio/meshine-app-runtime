@@ -39,6 +39,11 @@ pub struct Property {
 }
 
 impl Property {
+    /// Whether a widget can edit it.
+    pub(crate) fn editable(&self) -> bool {
+        self.writable && !matches!(self.kind, Type::List | Type::Object)
+    }
+
     /// A valid value to render with until the first reading. Hosts keep it hidden.
     pub(crate) fn placeholder(&self) -> Value {
         match self.kind {

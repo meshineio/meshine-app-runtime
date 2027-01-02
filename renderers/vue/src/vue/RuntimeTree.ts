@@ -13,16 +13,18 @@ export type RuntimeNode =
   | { Icon: string }
   | { Image: { src: string; alt: string } }
   | { Button: RuntimeButtonNode }
-  | { Switch: { id: number; model: string; label: string; value: boolean } }
+  | { Switch: { id: number; model: string; label: string; value: boolean; status?: RuntimeStatus } }
   | { Select: {
       id: number; model: string; label: string; selected: number | null
-      options: { label: string; value: RuntimeValue }[]
+      options: { label: string; value: RuntimeValue }[]; status?: RuntimeStatus
     } }
   | { Progress: { value: number } }
   | { Slider: {
       id: number; model: string; label?: string; min: number; max: number; step?: number; value: number
-      status: 'Ready' | 'Stale' | 'Pending' | { Error: string }
+      status: 'Ready' | RuntimeStatus
     } }
+
+type RuntimeStatus = 'Stale' | 'Pending' | { Error: string }
 
 type RuntimeButtonNode = {
   id: string; text: string; icon?: string; confirm?: string; disabled: boolean
@@ -37,6 +39,10 @@ export type RuntimeInput =
 const stack = { display: 'flex', flexDirection: 'column', gap: '12px' } as const
 const inline = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' } as const
 const press = { padding: '6px 16px', borderRadius: '8px' }
+
+function drawError(status?: 'Ready' | RuntimeStatus): VNode | null {
+  return typeof status === 'object' ? h('div', { role: 'alert', class: 'text-danger small' }, status.Error) : null
+}
 
 function drawIcon(name: string): VNode | null {
   const paths = manifestIcons[name]
@@ -71,7 +77,7 @@ const RuntimeButton = defineComponent({
         onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
       }, icon === undefined ? text : [drawIcon(icon), text])
       return h('div', { style: { alignSelf: 'start' } }, [
-        button, typeof status === 'object' ? h('div', { role: 'alert', class: 'text-danger small' }, status.Error) : null,
+        button, drawError(status),
       ])
     }
   },
@@ -112,23 +118,24 @@ export const RuntimeTree = defineComponent({
         return src ? h('img', { src, alt, style: { maxWidth: '100%', justifySelf: 'start', alignSelf: 'start' } }) : h('span', alt)
       }
       if ('Switch' in node) {
-        const { id, model, label, value } = node.Switch
-        return h('label', { key: 'switch:' + id, class: 'form-check form-switch m-0' }, [
+        const { id, model, label, value, status } = node.Switch
+        return h('div', { key: 'switch:' + id }, [h('label', { class: 'form-check form-switch m-0' }, [
           h('input', {
             type: 'checkbox', role: 'switch', class: 'form-check-input', checked: value,
+            disabled: status === 'Stale', 'aria-busy': status === 'Pending',
             onChange: (event: Event) => emit('command', {
               op: 'edit', model, value: (event.target as HTMLInputElement).checked,
             }),
           }),
           label,
-        ])
+        ]), drawError(status)])
       }
       if ('Select' in node) {
-        const { id, model, label, options, selected } = node.Select
-        return h('label', { key: 'select:' + id, style: { ...stack, gap: '4px', width: '100%', maxWidth: '320px' } }, [
+        const { id, model, label, options, selected, status } = node.Select
+        return h('div', { key: 'select:' + id, style: { width: '100%', maxWidth: '320px' } }, [h('label', { style: { ...stack, gap: '4px' } }, [
           label,
           h('select', {
-            class: 'form-select',
+            class: 'form-select', disabled: status === 'Stale', 'aria-busy': status === 'Pending',
             onChange: (event: Event) => {
               const option = options[Number((event.target as HTMLSelectElement).value)]
               if (option) emit('command', { op: 'edit', model, value: option.value })
@@ -137,7 +144,7 @@ export const RuntimeTree = defineComponent({
             selected === null ? h('option', { key: 'none', value: '', selected: true, disabled: true }) : null,
             ...options.map((option, i) => h('option', { key: i, value: i, selected: i === selected }, option.label)),
           ]),
-        ])
+        ]), drawError(status)])
       }
       if ('Progress' in node) return h('progress', { max: 100, value: node.Progress.value, style: { width: '100%', accentColor: 'var(--bs-blue)' } })
       const { model, label, min, max, step, value, status } = node.Slider
@@ -152,7 +159,7 @@ export const RuntimeTree = defineComponent({
             op: 'edit', model, value: (event.target as HTMLInputElement).valueAsNumber,
           }),
         }),
-        typeof status === 'object' ? h('span', { role: 'alert', class: 'text-danger small' }, status.Error) : null,
+        drawError(status),
       ])
     }
     return () => draw(props.tree)

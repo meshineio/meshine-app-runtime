@@ -99,6 +99,42 @@ void main() {
     expect(find.text('Jammed'), findsOneWidget);
   });
 
+  testWidgets('a switch and a select show their status', (tester) async {
+    Map<String, dynamic> tree(bool value, int selected, [Object? status]) => {
+      'Column': [
+        {
+          'Switch': {'id': 0, 'model': 'fan.on', 'label': 'On', 'value': value, 'status': ?status},
+        },
+        {
+          'Select': {
+            'id': 1,
+            'model': 'fan.mode',
+            'label': 'Mode',
+            'selected': selected,
+            'options': [
+              {'label': 'Quiet', 'value': 'quiet'},
+              {'label': 'Fast', 'value': 'fast'},
+            ],
+            'status': ?status,
+          },
+        },
+      ],
+    };
+    Switch toggle() => tester.widget(find.byType(Switch));
+    await tester.pumpWidget(host(tree(false, 0, 'Stale')));
+    expect(toggle().onChanged, isNull);
+    await tester.tap(find.text('Quiet'), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('Fast').hitTestable(), findsNothing);
+    await tester.pumpWidget(host(tree(true, 1, 'Pending')));
+    expect(toggle().value, isTrue);
+    expect(toggle().onChanged, isNotNull);
+    expect(find.text('Fast').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(host(tree(false, 0, {'Error': 'Jammed'})));
+    expect(find.text('Jammed'), findsNWidgets(2));
+    expect(find.text('Quiet').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a button fills a grid cell but not a column', (tester) async {
     Map<String, dynamic> button(String id) => {
       'Button': {'id': id, 'text': id, 'disabled': false},

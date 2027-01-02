@@ -40,7 +40,7 @@ fn take(app: &mut Runtime, value: i64, revision: u64) -> Write {
     assert_eq!(writes.len(), 1);
     let write = writes.pop().unwrap();
     assert_eq!(write.model, MODEL);
-    assert_eq!(write.value, value);
+    assert_eq!(write.value, value.into());
     assert_eq!(write.base_revision, revision);
     write
 }
@@ -56,7 +56,10 @@ fn coalesces_edits_and_ignores_late_echoes() {
     assert!(app.take_writes().is_empty());
     let pending = tree(80, Status::Pending);
     assert_eq!(app.observe(MODEL, 35, 5).unwrap(), pending);
-    assert_eq!(app.finish_write(first.id, Ok((35, 5))).unwrap(), pending);
+    assert_eq!(
+        app.finish_write(first.id, Ok((35.into(), 5))).unwrap(),
+        pending
+    );
     let second = take(&mut app, 80, 5);
     assert_ne!(first.id, second.id);
     assert_eq!(
@@ -64,7 +67,10 @@ fn coalesces_edits_and_ignores_late_echoes() {
         pending
     );
     let done = tree(80, Status::Ready);
-    assert_eq!(app.finish_write(second.id, Ok((80, 6))).unwrap(), done);
+    assert_eq!(
+        app.finish_write(second.id, Ok((80.into(), 6))).unwrap(),
+        done
+    );
     assert_eq!(app.observe(MODEL, 35, 5).unwrap(), done);
     assert_eq!(
         app.snapshot(
@@ -92,7 +98,7 @@ fn rejection_restores_latest_confirmation_and_allows_retry() {
     app.edit(MODEL, 60).unwrap();
     let retry = take(&mut app, 60, 5);
     assert_eq!(
-        app.finish_write(retry.id, Ok((59, 6))).unwrap(),
+        app.finish_write(retry.id, Ok((59.into(), 6))).unwrap(),
         tree(59, Status::Ready)
     );
 }
@@ -110,7 +116,7 @@ fn disconnect_discards_edits_and_requires_a_new_sample() {
     assert!(app.edit(MODEL, 80).is_err());
     app.observe(MODEL, 10, 1).unwrap();
     assert_eq!(
-        app.finish_write(old.id, Ok((35, 5))).unwrap(),
+        app.finish_write(old.id, Ok((35.into(), 5))).unwrap(),
         tree(10, Status::Ready)
     );
     assert!(app.take_writes().is_empty());
@@ -137,7 +143,7 @@ fn invalid_edits_and_responses_are_atomic() {
 
     app.observe(MODEL, 42, 7).unwrap();
     assert_eq!(
-        app.finish_write(w.id, Ok((30, 5))).unwrap(),
+        app.finish_write(w.id, Ok((30.into(), 5))).unwrap(),
         tree(42, Status::Ready)
     );
 }
@@ -207,7 +213,7 @@ fn slider_bounds_only_restrict_edits() {
     assert!(app.edit(MODEL, 90).is_err());
     app.edit(MODEL, 70).unwrap();
     let w = take(&mut app, 70, 5);
-    app.finish_write(w.id, Ok((95, 6))).unwrap();
+    app.finish_write(w.id, Ok((95.into(), 6))).unwrap();
     let Node::Column(rows) = app.render().unwrap() else {
         panic!()
     };
@@ -222,7 +228,8 @@ fn invalid_acknowledgements_cancel_pending_and_queued_edits() {
         let write = take(&mut app, 30, 4);
         app.edit(MODEL, 40).unwrap();
         assert_eq!(
-            app.finish_write(write.id, Ok(ack)).unwrap(),
+            app.finish_write(write.id, Ok((ack.0.into(), ack.1)))
+                .unwrap(),
             tree(20, Status::Stale)
         );
         assert!(app.take_writes().is_empty());

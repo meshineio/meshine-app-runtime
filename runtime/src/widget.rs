@@ -1,5 +1,5 @@
 //! Widgets that show or edit local state.
-use crate::{Choice, Node, Scope, Value, interpolate};
+use crate::{Choice, Node, Scope, Status, Value, interpolate};
 
 const IMAGE_TYPES: [&str; 4] = ["png", "jpeg", "gif", "webp"];
 
@@ -24,6 +24,14 @@ fn is_image(src: &str) -> bool {
 }
 
 impl Scope<'_> {
+    /// The current value of a writable property or local state, and its status.
+    fn editable(&self, model: &str) -> Result<(&Value, Status), String> {
+        match self.bindings.get(model) {
+            Some(binding) => Ok((self.lookup(model)?, binding.status(self.screen)?)),
+            None => Ok((self.local_model(model)?, Status::Ready)),
+        }
+    }
+
     /// Screen state a widget can edit. Components only edit their own state through actions.
     pub(crate) fn local_model(&self, model: &str) -> Result<&Value, String> {
         if self.instance.is_some() {
@@ -42,14 +50,15 @@ pub(crate) fn image(scope: &Scope, src: &str, alt: &str) -> Result<Node, String>
 }
 
 pub(crate) fn switch(scope: &Scope, id: usize, model: &str, label: &str) -> Result<Node, String> {
-    let Value::Boolean(value) = scope.local_model(model)? else {
-        return Err(format!("Expected Boolean state '{model}'"));
+    let (Value::Boolean(value), status) = scope.editable(model)? else {
+        return Err(format!("Expected a Boolean model '{model}'"));
     };
     Ok(Node::Switch {
         id,
         model: model.into(),
         label: interpolate(label, scope)?,
         value: *value,
+        status,
     })
 }
 
@@ -60,15 +69,25 @@ pub(crate) fn select(
     label: &str,
     options: &[Choice],
 ) -> Result<Node, String> {
-    let current = scope.local_model(model)?;
+    let (current, status) = scope.editable(model)?;
     if matches!(current, Value::List(_) | Value::Object(_)) {
-        return Err(format!("Expected scalar state '{model}'"));
+        return Err(format!("Expected a scalar model '{model}'"));
     }
     for (index, option) in options.iter().enumerate() {
         scope.screen.spend(64 + option.label.len())?;
         if std::mem::discriminant(&option.value) != std::mem::discriminant(current) {
             return Err(format!(
                 "Option '{}' does not match '{model}'",
+                option.label
+            ));
+        }
+        if scope
+            .bindings
+            .get(model)
+            .is_some_and(|b| !b.contains(&option.value))
+        {
+            return Err(format!(
+                "'{model}' can't have the value of option '{}'",
                 option.label
             ));
         }
@@ -82,5 +101,6 @@ pub(crate) fn select(
         label: interpolate(label, scope)?,
         options: options.to_vec(),
         selected: options.iter().position(|o| &o.value == current),
+        status,
     })
 }

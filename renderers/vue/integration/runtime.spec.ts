@@ -121,6 +121,28 @@ test('a button fills a grid cell but not a column', () => {
   view.unmount()
 })
 
+test('a switch and a select show their status', async () => {
+  const tree = (value: boolean, selected: number, status?: 'Stale' | 'Pending' | { Error: string }): RuntimeNode => ({ Column: [
+    { Switch: { id: 0, model: 'fan.on', label: 'On', value, status } },
+    { Select: {
+      id: 1, model: 'fan.mode', label: 'Mode', selected, status,
+      options: [{ label: 'Quiet', value: 'quiet' }, { label: 'Fast', value: 'fast' }],
+    } },
+  ] })
+  const view = mount(RuntimeTree, { props: { tree: tree(false, 0, 'Stale') } })
+  const toggle = view.get<HTMLInputElement>('input').element
+  const select = view.get<HTMLSelectElement>('select').element
+  // Otherwise it takes a whole line of a row.
+  expect(select.parentElement!.parentElement!.style.maxWidth).toBe('320px')
+  expect([toggle.disabled, select.disabled]).toEqual([true, true])
+  await view.setProps({ tree: tree(true, 1, 'Pending') })
+  expect([toggle.disabled, toggle.checked, select.value]).toEqual([false, true, '1'])
+  await view.setProps({ tree: tree(false, 0, { Error: 'Jammed' }) })
+  expect([toggle.checked, select.value]).toEqual([false, '0'])
+  expect(view.findAll('[role=alert]')).toHaveLength(2)
+  view.unmount()
+})
+
 test('only the slider thumb is limited to the edit range', () => {
   const tree: RuntimeNode = {
     Slider: { id: 0, model: 'audio.volume', min: 0, max: 80, value: 90, status: 'Ready' },

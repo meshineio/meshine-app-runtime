@@ -1,5 +1,8 @@
 use crate::{Node, Runtime, Value};
 
+/// The longest text a writable property can have, in bytes.
+const MAX_TEXT: usize = 1024;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub enum Status {
     Stale,
@@ -18,7 +21,7 @@ impl Status {
 pub struct Write {
     pub id: u64,
     pub model: String,
-    pub value: i64,
+    pub value: Value,
     pub base_revision: u64,
 }
 
@@ -26,15 +29,15 @@ pub struct Write {
 pub(crate) struct Binding {
     min: Option<i64>,
     max: Option<i64>,
-    confirmed: i64,
+    confirmed: Value,
     revision: Option<u64>,
     pending: Option<Write>,
-    queued: Option<i64>,
+    queued: Option<Value>,
     error: Option<String>,
 }
 
 impl Binding {
-    pub fn new(confirmed: i64, min: Option<i64>, max: Option<i64>) -> Self {
+    pub fn new(confirmed: Value, min: Option<i64>, max: Option<i64>) -> Self {
         Self {
             min,
             max,
@@ -46,14 +49,23 @@ impl Binding {
         }
     }
 
-    pub fn contains(&self, n: i64) -> bool {
-        self.min.is_none_or(|min| n >= min) && self.max.is_none_or(|max| n <= max)
+    /// Whether the property can have this value.
+    pub fn contains(&self, value: &Value) -> bool {
+        match (&self.confirmed, value) {
+            (Value::Integer(_), Value::Integer(n)) => {
+                self.min.is_none_or(|min| *n >= min) && self.max.is_none_or(|max| *n <= max)
+            }
+            (Value::Boolean(_), Value::Boolean(_)) => true,
+            (Value::String(_), Value::String(text)) => text.len() <= MAX_TEXT,
+            _ => false,
+        }
     }
 
-    pub fn display(&self) -> i64 {
+    pub fn display(&self) -> &Value {
         self.queued
-            .or_else(|| self.pending.as_ref().map(|w| w.value))
-            .unwrap_or(self.confirmed)
+            .as_ref()
+            .or(self.pending.as_ref().map(|w| &w.value))
+            .unwrap_or(&self.confirmed)
     }
 
     pub(super) fn status(&self, screen: &crate::Screen) -> Result<Status, String> {
@@ -69,8 +81,8 @@ impl Binding {
         })
     }
 
-    fn confirm(&mut self, value: i64, revision: u64) -> Result<(), String> {
-        if !self.contains(value) {
+    fn confirm(&mut self, value: Value, revision: u64) -> Result<(), String> {
+        if !self.contains(&value) {
             return Err("Property outside service range".into());
         }
         self.confirmed = value;
@@ -128,13 +140,18 @@ impl Runtime {
     }
 
     /// Apply a fresh sample from the current subscription.
-    pub fn observe(&mut self, model: &str, value: i64, revision: u64) -> Result<Node, String> {
+    pub fn observe(
+        &mut self,
+        model: &str,
+        value: impl Into<Value>,
+        revision: u64,
+    ) -> Result<Node, String> {
         let mut b = self.binding(model)?;
         if b.revision.is_some_and(|r| revision <= r) {
             return self.render();
         }
         match b
-            .confirm(value, revision)
+            .confirm(value.into(), revision)
             .and_then(|()| self.commit_binding(model, b))
         {
             Ok(tree) => Ok(tree),
@@ -158,9 +175,9 @@ impl Runtime {
         let Some(mut b) = binding else {
             return self.update(model, value);
         };
-        let Value::Integer(value) = value else {
-            return Err(format!("Expected an integer for '{model}'"));
-        };
+        if !b.contains(&value) {
+            return Err(format!("Unexpected value for '{model}'"));
+        }
         b.queued = Some(value);
         b.error = None;
         self.commit_binding(model, b)
@@ -185,7 +202,7 @@ impl Runtime {
     pub fn finish_write(
         &mut self,
         id: u64,
-        result: Result<(i64, u64), String>,
+        result: Result<(Value, u64), String>,
     ) -> Result<Node, String> {
         let Some(model) = self.pending_model(id) else {
             return self.render();
@@ -195,7 +212,7 @@ impl Runtime {
         match result {
             Ok((value, revision)) => {
                 if revision <= write.base_revision
-                    || !b.contains(value)
+                    || !b.contains(&value)
                     || (b.revision == Some(revision) && b.confirmed != value)
                 {
                     return self.disconnect(&model);
@@ -217,7 +234,7 @@ impl Runtime {
     /// Drop outstanding edits before the host replaces the subscription.
     pub fn disconnect(&mut self, model: &str) -> Result<Node, String> {
         let b = self.binding(model)?;
-        self.commit_binding(model, Binding::new(b.confirmed, b.min, b.max))
+        self.commit_binding(model, Binding::new(b.confirmed.clone(), b.min, b.max))
             .or_else(|_| self.require_reload())
     }
 
@@ -242,7 +259,7 @@ impl Runtime {
             return Err("Missing service".into());
         };
         let mut values = values.clone();
-        values.insert(name.into(), Value::Integer(b.display()));
+        values.insert(name.into(), b.display().clone());
         let previous = self.screen.bindings.insert(model.into(), b).unwrap();
         let tree = self
             .replace(alias, Value::Object(values))
