@@ -1,20 +1,71 @@
-import { defineComponent, h, type PropType, type VNode } from 'vue'
+import { defineComponent, h, ref, type PropType, type VNode } from 'vue'
+import { manifestIcons } from '../icons'
+
+export type RuntimeValue = number | string | boolean
 
 export type RuntimeNode =
   | { Column: RuntimeNode[] }
+  | { Row: RuntimeNode[] }
+  | { Grid: { columns: number; children: RuntimeNode[] } }
   | { Component: { id: string; child: RuntimeNode } }
   | { Keyed: { key: string; child: RuntimeNode } }
   | { Text: string }
-  | { Button: { id: string; text: string; disabled: boolean } }
+  | { Icon: string }
+  | { Image: { src: string; alt: string } }
+  | { Button: RuntimeButtonNode }
+  | { Switch: { id: number; model: string; label: string; value: boolean } }
+  | { Select: {
+      id: number; model: string; label: string; selected: number | null
+      options: { label: string; value: RuntimeValue }[]
+    } }
   | { Progress: { value: number } }
   | { Slider: {
-      id: number; model: string; min: number; max: number; value: number
+      id: number; model: string; label?: string; min: number; max: number; step?: number; value: number
       status: 'Ready' | 'Stale' | 'Pending' | { Error: string }
     } }
 
+type RuntimeButtonNode = { id: string; text: string; icon?: string; confirm?: string; disabled: boolean }
+
 export type RuntimeInput =
   | { op: 'click'; id: string }
-  | { op: 'edit'; model: string; value: number }
+  | { op: 'edit'; model: string; value: RuntimeValue }
+
+const stack = { display: 'flex', flexDirection: 'column', gap: '12px' } as const
+const inline = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' } as const
+
+function drawIcon(name: string): VNode | null {
+  const paths = manifestIcons[name]
+  return paths
+    ? h('svg', { viewBox: '0 0 24 24', width: 24, height: 24, fill: 'currentColor', 'aria-hidden': true },
+        paths.map(d => h('path', { d })))
+    : null
+}
+
+// Sends the click, after asking when the button has a question.
+const RuntimeButton = defineComponent({
+  props: { button: { type: Object as PropType<RuntimeButtonNode>, required: true } },
+  emits: { activate: () => true },
+  setup(props, { emit }) {
+    const asking = ref(false)
+    return () => {
+      const { text, icon, confirm, disabled } = props.button
+      if (asking.value && confirm !== undefined) {
+        return h('div', { role: 'alertdialog', 'aria-label': confirm, style: inline }, [
+          h('span', confirm),
+          h('button', { type: 'button', onClick: () => { asking.value = false } }, 'Cancel'),
+          h('button', {
+            type: 'button', disabled, onClick: () => { asking.value = false; emit('activate') },
+          }, text),
+        ])
+      }
+      return h('button', {
+        type: 'button', disabled,
+        style: { alignSelf: 'start', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
+        onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
+      }, icon === undefined ? text : [drawIcon(icon), text])
+    }
+  },
+})
 
 export const RuntimeTree = defineComponent({
   name: 'RuntimeTree',
@@ -25,7 +76,12 @@ export const RuntimeTree = defineComponent({
   setup(props, { emit }) {
     function draw(node: RuntimeNode): VNode {
       if ('Column' in node) {
-        return h('div', { style: { display: 'flex', flexDirection: 'column' } }, node.Column.map(draw))
+        return h('div', { style: stack }, node.Column.map(draw))
+      }
+      if ('Row' in node) return h('div', { style: inline }, node.Row.map(draw))
+      if ('Grid' in node) {
+        const gridTemplateColumns = `repeat(${node.Grid.columns}, minmax(0, 1fr))`
+        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px' } }, node.Grid.children.map(draw))
       }
       if ('Component' in node) {
         return h('div', { key: 'component:' + node.Component.id }, [draw(node.Component.child)])
@@ -35,17 +91,50 @@ export const RuntimeTree = defineComponent({
       }
       if ('Text' in node) return h('span', node.Text)
       if ('Button' in node) {
-        const { id, disabled, text } = node.Button
-        return h('button', {
-          key: 'button:' + id, type: 'button', disabled,
-          onClick: () => emit('command', { op: 'click', id }),
-        }, text)
+        const { id } = node.Button
+        return h(RuntimeButton, {
+          key: 'button:' + id, button: node.Button, onActivate: () => emit('command', { op: 'click', id }),
+        })
       }
-      if ('Progress' in node) return h('progress', { max: 100, value: node.Progress.value })
-      const { model, min, max, value, status } = node.Slider
+      if ('Icon' in node) return h('span', { style: { display: 'inline-flex' } }, [drawIcon(node.Icon)])
+      if ('Image' in node) {
+        const { src, alt } = node.Image
+        return src ? h('img', { src, alt, style: { maxWidth: '100%', justifySelf: 'start', alignSelf: 'start' } }) : h('span', alt)
+      }
+      if ('Switch' in node) {
+        const { id, model, label, value } = node.Switch
+        return h('label', { key: 'switch:' + id, style: inline }, [
+          h('input', {
+            type: 'checkbox', role: 'switch', checked: value,
+            onChange: (event: Event) => emit('command', {
+              op: 'edit', model, value: (event.target as HTMLInputElement).checked,
+            }),
+          }),
+          label,
+        ])
+      }
+      if ('Select' in node) {
+        const { id, model, label, options, selected } = node.Select
+        return h('label', { key: 'select:' + id, style: inline }, [
+          label,
+          h('select', {
+            onChange: (event: Event) => {
+              const option = options[Number((event.target as HTMLSelectElement).value)]
+              if (option) emit('command', { op: 'edit', model, value: option.value })
+            },
+          }, [
+            selected === null ? h('option', { key: 'none', value: '', selected: true, disabled: true }) : null,
+            ...options.map((option, i) => h('option', { key: i, value: i, selected: i === selected }, option.label)),
+          ]),
+        ])
+      }
+      if ('Progress' in node) return h('progress', { max: 100, value: node.Progress.value, style: { width: '100%' } })
+      const { model, label, min, max, step, value, status } = node.Slider
       return h('div', { key: 'slider:' + node.Slider.id }, [
+        label === undefined ? null : h('div', label),
         h('input', {
-          type: 'range', 'aria-label': model, min, max,
+          type: 'range', 'aria-label': label ?? model, min, max, step: step ?? 1,
+          style: { width: '100%' },
           value: Math.min(max, Math.max(min, value)), 'aria-valuetext': String(value),
           disabled: status === 'Stale', 'aria-busy': status === 'Pending',
           onInput: (event: Event) => emit('command', {

@@ -82,3 +82,14 @@ await example('processes', 'processes', samples[0], (tree, send) => {
     assert.deepEqual(response.tree, { Column: [{ Text: text }] })
   }
 })
+
+{
+  const { manifest, capabilities } = JSON.parse(readFileSync(`${process.env.BUNDLES}/gallery.json`))
+  assert.deepEqual(manifest.uses, {})
+  const session = new Session()
+  assert.equal(sendRuntime(session, { op: 'request_access', id: 'gallery', capabilities }).access, null)
+  const loaded = sendRuntime(session, { op: 'load_bundle', id: 'gallery', bundle: manifest, providers: [] })
+  assert.equal(loaded.properties_ready, true)
+  assert.equal(loaded.title, 'Widget Gallery')
+  session.free()
+}

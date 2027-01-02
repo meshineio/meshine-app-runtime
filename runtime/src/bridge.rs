@@ -53,7 +53,7 @@ enum Command {
     },
     Edit {
         model: String,
-        value: i64,
+        value: Value,
     },
     Disconnect {
         model: String,

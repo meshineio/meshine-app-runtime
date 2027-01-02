@@ -52,6 +52,9 @@ screens: [main.yaml]
 uses: { audio: io.meshine.audio/1 }
 ```
 
+An app that uses no services sets `uses: {}` and leaves out `requires`. It
+opens without asking for access. See the [widget gallery](../examples/gallery/app.yaml).
+
 The key exchange is an example registration value. A working provider
 must supply its own. Put `id: main` at the top of
 [the volume screen](../examples/runtime/volume.yaml) for `main.yaml`.

@@ -7,6 +7,8 @@ fn tree(n: i64) -> Node {
         Node::Button {
             id: "increment".into(),
             text: "Increment".into(),
+            icon: None,
+            confirm: None,
             disabled: false,
         },
     ])

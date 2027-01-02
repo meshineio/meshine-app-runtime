@@ -75,13 +75,27 @@ impl Binding {
 }
 
 impl Node {
-    fn accepts(&self, path: &str, n: i64) -> bool {
+    fn accepts(&self, path: &str, new: &Value) -> bool {
         match self {
-            Node::Column(children) => children.iter().any(|child| child.accepts(path, n)),
-            Node::Keyed { child, .. } => child.accepts(path, n),
+            Node::Column(children) | Node::Row(children) | Node::Grid { children, .. } => {
+                children.iter().any(|child| child.accepts(path, new))
+            }
+            Node::Keyed { child, .. } => child.accepts(path, new),
             Node::Slider {
-                model, min, max, ..
-            } => model == path && (*min..=*max).contains(&n),
+                model,
+                min,
+                max,
+                step,
+                ..
+            } => {
+                model == path
+                    && matches!(new, Value::Integer(n)
+                        if (*min..=*max).contains(n) && (n - min) % step == 0)
+            }
+            Node::Switch { model, .. } => model == path && matches!(new, Value::Boolean(_)),
+            Node::Select { model, options, .. } => {
+                model == path && options.iter().any(|o| &o.value == new)
+            }
             _ => false,
         }
     }
@@ -125,14 +139,22 @@ impl Runtime {
         }
     }
 
-    pub fn edit(&mut self, model: &str, value: i64) -> Result<Node, String> {
-        let mut b = self.binding(model)?;
-        if b.revision.is_none() {
+    /// Change a service property or local state through a visible widget.
+    pub fn edit(&mut self, model: &str, value: impl Into<Value>) -> Result<Node, String> {
+        let value = value.into();
+        let binding = self.screen.bindings.get(model).cloned();
+        if binding.as_ref().is_some_and(|b| b.revision.is_none()) {
             return Err(format!("Stale model '{model}'"));
         }
-        if !self.render()?.accepts(model, value) {
-            return Err(format!("No active slider accepts {value} for '{model}'"));
+        if !self.render()?.accepts(model, &value) {
+            return Err(format!("No active widget accepts this value for '{model}'"));
         }
+        let Some(mut b) = binding else {
+            return self.update(model, value);
+        };
+        let Value::Integer(value) = value else {
+            return Err(format!("Expected an integer for '{model}'"));
+        };
         b.queued = Some(value);
         b.error = None;
         self.commit_binding(model, b)

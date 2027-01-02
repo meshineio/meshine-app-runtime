@@ -1,0 +1,18 @@
+schema_version: "1"
+
+app:
+  id: gallery
+  name: Widget Gallery
+  description: Every widget an app can use, with the YAML to copy
+
+# The desktop requires this field. An app without services never calls it.
+api:
+  key_exchange: com.deskconn.key.exchange
+
+# An empty map opens the app without access to any service.
+uses: {}
+
+entry_screen: home
+
+screens:
+  - screens/home.yaml

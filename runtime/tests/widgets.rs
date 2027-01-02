@@ -1,0 +1,116 @@
+use meshine_runtime::{Node, Runtime, Value};
+
+fn load(state: &str, body: &str) -> Result<Runtime, String> {
+    Runtime::load(&format!("state: {state}\nbody: {body}"))
+}
+
+#[test]
+fn editable_widgets_change_local_state() {
+    let mut app = load(
+        "{ level: 20, on: false, mode: fast, text: '' }",
+        "
+  type: grid
+  columns: 2
+  children:
+    - { type: slider, model: level, label: Level, min: 0, max: 100, step: 10 }
+    - { type: switch, model: on, label: On }
+    - type: row
+      children:
+        - type: select
+          model: mode
+          label: Mode
+          options: [{ label: Fast, value: fast }, { label: Slow, value: slow }]
+    - { type: text, text: '{{ level }} {{ on }} {{ mode }}' }
+",
+    )
+    .unwrap();
+    app.edit("level", 30).unwrap();
+    app.edit("on", Value::Boolean(true)).unwrap();
+    let slow = Value::String("slow".into());
+    let Node::Grid { children, .. } = app.edit("mode", slow).unwrap() else {
+        panic!()
+    };
+    assert_eq!(children[3], Node::Text("30 true slow".into()));
+    assert!(app.take_writes().is_empty());
+    for (model, value) in [
+        ("level", Value::Integer(35)),
+        ("level", Value::Integer(110)),
+        ("level", Value::Boolean(true)),
+        ("on", Value::Integer(1)),
+        ("mode", Value::String("other".into())),
+        ("text", Value::String("unbound".into())),
+    ] {
+        assert!(app.edit(model, value).is_err(), "{model}");
+    }
+}
+
+#[test]
+fn hidden_widgets_cannot_edit() {
+    let body = "{ type: column, children: [{ type: switch, if: shown, model: on, label: On }] }";
+    let mut app = load("{ shown: false, on: false }", body).unwrap();
+    assert!(app.edit("on", Value::Boolean(true)).is_err());
+}
+
+#[test]
+fn invalid_widgets_fail_to_load() {
+    for body in [
+        "{ type: grid, columns: 0, children: [] }",
+        "{ type: slider, model: n, min: 0, max: 10, step: 3 }",
+        "{ type: slider, model: n, min: 0, max: 10, step: 0 }",
+        "{ type: slider, model: s, min: 0, max: 10 }",
+        "{ type: switch, model: n, label: N }",
+        "{ type: select, model: n, label: N, options: [{ label: A, value: a }] }",
+        "{ type: select, model: n, label: N, options: [{ label: A, value: 1 }, { label: B, value: 1 }] }",
+    ] {
+        assert!(load("{ n: 1, s: '' }", body).is_err(), "{body}");
+    }
+}
+
+#[test]
+fn images_only_show_embedded_data() {
+    for (src, valid) in [
+        ("data:image/png;base64,iVBORw==", true),
+        ("data:image/png;base64,iVBORw=", false),
+        ("data:image/png;base64,", false),
+        ("data:image/svg+xml;base64,PHN2Zz4=", false),
+        ("https://example.org/?value={{ n }}", false),
+    ] {
+        let body = format!("{{ type: image, src: '{src}', alt: Photo }}");
+        let shown = if valid { src } else { "" };
+        assert_eq!(
+            load("{ n: 1 }", &body).unwrap().render().unwrap(),
+            Node::Image {
+                src: shown.into(),
+                alt: "Photo".into()
+            }
+        );
+    }
+}
+
+#[test]
+fn buttons_resolve_their_icon_and_question() {
+    let app = load(
+        "{ n: 1 }",
+        "{ type: button, id: go, text: Go, icon: 'a{{ n }}', confirm: 'Use {{ n }}?', on: { click: n += 1 } }",
+    )
+    .unwrap();
+    let Node::Button { icon, confirm, .. } = app.render().unwrap() else {
+        panic!()
+    };
+    assert_eq!(icon.as_deref(), Some("a1"));
+    assert_eq!(confirm.as_deref(), Some("Use 1?"));
+}
+
+#[test]
+fn the_gallery_shows_every_widget() {
+    let gallery = include_str!("../../examples/gallery/screens/home.yaml");
+    Runtime::load(gallery).unwrap();
+    // The parser lists the widget types it knows.
+    let error = load("{}", "{ type: unknown }").err().unwrap();
+    let (_, known) = error.split_once("expected one of ").unwrap();
+    let names: Vec<_> = known.split('`').skip(1).step_by(2).collect();
+    assert!(names.len() >= 12, "{error}");
+    for name in names {
+        assert!(gallery.contains(&format!("type: {name}\n")), "{name}");
+    }
+}

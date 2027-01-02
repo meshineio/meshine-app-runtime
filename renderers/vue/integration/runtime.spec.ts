@@ -33,6 +33,38 @@ test('counter routes clicks to Rust', async () => {
   }
 })
 
+test('the gallery draws every widget and edits its state', async () => {
+  const { view, session } = screen('../gallery/screens/home')
+  try {
+    expect(view.text()).toContain('Hello, world!')
+    expect(view.get('img').attributes('src')).toMatch(/^data:image\/png;base64,/)
+    expect(view.findAll('svg path').length).toBeGreaterThan(1)
+    await view.get('input[type=range]').setValue(55)
+    expect(view.text()).toContain('Level: 55')
+    expect(view.get('progress').element.value).toBe(55)
+    await view.get('input[role=switch]').setValue(false)
+    expect(view.get<HTMLInputElement>('input[role=switch]').element.checked).toBe(false)
+    await view.get('select').setValue('2')
+    expect(view.get('select').element.value).toBe('2')
+
+    const press = (text: string) => view.findAll('button').find(b => b.text() === text)!.trigger('click')
+    await press('Add three')
+    expect(view.get('[role=alertdialog]').text()).toContain('Add three to the count?')
+    expect(view.text()).toContain('Add one (0 of 5)')
+    await press('Cancel')
+    expect(view.find('[role=alertdialog]').exists()).toBe(false)
+    await press('Add three')
+    await press('Add three')
+    expect(view.text()).toContain('Add one (3 of 5)')
+    await press('Second: 0')
+    expect(view.text()).toContain('First: 0')
+    expect(view.text()).toContain('Second: 1')
+  } finally {
+    view.unmount()
+    session.free()
+  }
+})
+
 test('reordering preserves the button element and picks up its current price', async () => {
   const { view, send, session } = screen('list')
   try {

@@ -24,6 +24,8 @@ fn tree(value: i64, status: Status) -> Node {
         Node::Slider {
             id: 0,
             model: MODEL.into(),
+            label: None,
+            step: 1,
             min: 0,
             max: 100,
             value,
