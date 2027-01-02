@@ -121,6 +121,16 @@ test('a button fills a grid cell but not a column', () => {
   view.unmount()
 })
 
+test('a square grid makes tiles and lets a widget span columns', () => {
+  const button = (id: string): RuntimeNode => ({ Button: { id, text: id, disabled: false } })
+  const tree: RuntimeNode = { Grid: { columns: 2, square: true, children: [{ Component: { id: 'c', child: button('a') } }, { Text: 'wide' }], spans: [1, 2] } }
+  const view = mount(RuntimeTree, { props: { tree } })
+  const cells = [...view.element.children] as HTMLElement[]
+  expect(cells.map(c => c.style.gridColumn)).toEqual(['', 'span 2'])
+  expect(view.get('button').element.style.flexGrow).toBe('1')
+  view.unmount()
+})
+
 test('a switch and a select show their status', async () => {
   const tree = (value: boolean, selected: number, status?: 'Stale' | 'Pending' | { Error: string }): RuntimeNode => ({ Column: [
     { Switch: { id: 0, model: 'fan.on', label: 'On', value, status } },

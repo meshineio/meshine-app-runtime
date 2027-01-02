@@ -35,15 +35,39 @@ class RuntimeTree extends StatelessWidget {
         );
       case 'Grid':
         final columns = data['columns'] as int;
-        final children = [for (final child in data['children'] as List) _draw(child as Map<String, dynamic>)];
+        final nodes = (data['children'] as List).cast<Map<String, dynamic>>();
+        final children = [for (final node in nodes) _draw(node)];
+        final spans = data['spans'] as List?;
+        final square = data['square'] == true;
         return LayoutBuilder(
           builder: (context, constraints) {
+            // Keep square cells from growing with a wide screen.
+            final available = square ? min(constraints.maxWidth, columns * 200.0) : constraints.maxWidth;
             // The gaps alone can be wider than a nested grid.
-            final width = max(0.0, ((constraints.maxWidth - _gap * (columns - 1)) / columns).floorToDouble());
+            final width = max(0.0, ((available - _gap * (columns - 1)) / columns).floorToDouble());
             return Wrap(
               spacing: _gap,
               runSpacing: _gap,
-              children: [for (final child in children) SizedBox(key: child.key, width: width, child: child)],
+              children: [
+                for (final (i, child) in children.indexed)
+                  if (spans?[i] as int? ?? 1 case final span)
+                    ConstrainedBox(
+                      key: child.key,
+                      constraints: BoxConstraints(
+                        minWidth: width * span + _gap * (span - 1),
+                        maxWidth: width * span + _gap * (span - 1),
+                        // A minimum, so long content still fits.
+                        minHeight: square && span == 1 ? width : 0,
+                      ),
+                      // Only a button fills its tile.
+                      child: square && !_isButton(nodes[i])
+                          ? Align(
+                              alignment: Alignment.topLeft,
+                              child: SizedBox(width: width * span + _gap * (span - 1), child: child),
+                            )
+                          : child,
+                    ),
+              ],
             );
           },
         );
@@ -139,7 +163,13 @@ class RuntimeTree extends StatelessWidget {
     }
   }
 
-  // The control keeps its place, so a menu or animation survives a status change.
+  bool _isButton(Map<String, dynamic> node) => switch (node.entries.single) {
+    MapEntry(key: 'Button') => true,
+    MapEntry(key: 'Keyed' || 'Component', :final value) => _isButton(value['child']),
+    _ => false,
+  };
+
+  // The control already shows a pending value, and a progress bar would push its neighbors in a row.
   Widget _withStatus(Key key, Object? status, Widget control) => Column(
     key: key,
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,11 +230,33 @@ class _RuntimeButtonState extends State<_RuntimeButton> {
         crossAxisAlignment: constraints.hasTightWidth ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          ElevatedButton.icon(
-            onPressed: _blocked ? null : _press,
-            icon: icon == null ? null : Icon(icon),
-            label: Text(widget.data['text'] as String),
-          ),
+          // A square grid cell has a minimum height. Fill it, with the icon on top.
+          if (constraints.minHeight > 0)
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.minHeight),
+              child: ElevatedButton(
+                onPressed: _blocked ? null : _press,
+                style: ElevatedButton.styleFrom(
+                  // Three columns on a small phone leave little room for the text.
+                  padding: const EdgeInsets.all(8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (icon != null) Icon(icon, size: 32),
+                    Text(widget.data['text'] as String, textAlign: TextAlign.center),
+                  ],
+                ),
+              ),
+            )
+          else
+            ElevatedButton.icon(
+              onPressed: _blocked ? null : _press,
+              icon: icon == null ? null : Icon(icon),
+              label: Text(widget.data['text'] as String),
+            ),
           if (status is Map) Semantics(liveRegion: true, child: Text(status['Error'] as String)),
         ],
       ),

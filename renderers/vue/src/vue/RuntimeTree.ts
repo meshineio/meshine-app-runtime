@@ -6,7 +6,7 @@ export type RuntimeValue = number | string | boolean
 export type RuntimeNode =
   | { Column: RuntimeNode[] }
   | { Row: RuntimeNode[] }
-  | { Grid: { columns: number; children: RuntimeNode[] } }
+  | { Grid: { columns: number; square?: boolean; children: RuntimeNode[]; spans?: number[] } }
   | { Component: { id: string; child: RuntimeNode } }
   | { Keyed: { key: string; child: RuntimeNode } }
   | { Text: string }
@@ -44,18 +44,18 @@ function drawError(status?: 'Ready' | RuntimeStatus): VNode | null {
   return typeof status === 'object' ? h('div', { role: 'alert', class: 'text-danger small' }, status.Error) : null
 }
 
-function drawIcon(name: string): VNode | null {
+function drawIcon(name: string, size = 24): VNode | null {
   const paths = manifestIcons[name]
   return paths
-    ? h('svg', { viewBox: '0 0 24 24', width: 24, height: 24, fill: 'currentColor', 'aria-hidden': true },
+    ? h('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'currentColor', 'aria-hidden': true },
         paths.map(d => h('path', { d })))
     : null
 }
 
 // Sends the click, after asking when the button has a question.
 const RuntimeButton = defineComponent({
-  // Fill the width of a grid cell.
-  props: { button: { type: Object as PropType<RuntimeButtonNode>, required: true }, fill: Boolean },
+  // Fill the width of a grid cell, or all of a square one with the icon on top.
+  props: { button: { type: Object as PropType<RuntimeButtonNode>, required: true }, fill: Boolean, tile: Boolean },
   emits: { activate: () => true },
   setup(props, { emit }) {
     const asking = ref(false)
@@ -73,10 +73,11 @@ const RuntimeButton = defineComponent({
       }
       const button = h('button', {
         type: 'button', class: 'btn btn-primary', disabled, 'aria-busy': status === 'Pending',
-        style: { ...press, width: props.fill ? '100%' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
+        style: { ...press, width: props.fill ? '100%' : undefined, flexGrow: props.tile ? 1 : undefined, flexDirection: props.tile ? 'column' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
         onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
-      }, icon === undefined ? text : [drawIcon(icon), text])
-      return h('div', { style: { alignSelf: 'start' } }, [
+      }, icon === undefined ? text : [drawIcon(icon, props.tile ? 32 : undefined), text])
+      const tile = { display: 'flex', flexDirection: 'column', height: '100%' } as const
+      return h('div', { style: props.tile ? tile : { alignSelf: 'start' } }, [
         button, drawError(status),
       ])
     }
@@ -90,26 +91,38 @@ export const RuntimeTree = defineComponent({
   },
   emits: { command: (_command: RuntimeInput) => true },
   setup(props, { emit }) {
-    function draw(node: RuntimeNode, fill = false): VNode {
+    function draw(node: RuntimeNode, fill = false, tile = false): VNode {
       if ('Column' in node) {
         return h('div', { style: stack }, node.Column.map(child => draw(child)))
       }
       if ('Row' in node) return h('div', { style: inline }, node.Row.map(child => draw(child)))
       if ('Grid' in node) {
-        const gridTemplateColumns = `repeat(${node.Grid.columns}, minmax(0, 1fr))`
-        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px' } }, node.Grid.children.map(child => draw(child, true)))
+        const { columns, square, children, spans } = node.Grid
+        const gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`
+        // Keep square cells from growing with a wide page.
+        const maxWidth = square ? `${columns * 200}px` : undefined
+        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px', width: '100%', maxWidth } }, children.map((child, i) => {
+          const span = spans?.[i] ?? 1
+          const tile = square && span === 1
+          const content = draw(child, true, tile)
+          // The aspect ratio is a minimum, so long content still fits.
+          return h('div', {
+            key: content.key ?? undefined,
+            style: { gridColumn: span > 1 ? `span ${span}` : undefined, minWidth: 0, aspectRatio: tile ? '1' : undefined },
+          }, [content])
+        }))
       }
       if ('Component' in node) {
-        return h('div', { key: 'component:' + node.Component.id }, [draw(node.Component.child)])
+        return h('div', { key: 'component:' + node.Component.id, style: tile ? { height: '100%' } : undefined }, [draw(node.Component.child, fill, tile)])
       }
       if ('Keyed' in node) {
-        return h('div', { key: 'row:' + node.Keyed.key }, [draw(node.Keyed.child, fill)])
+        return h('div', { key: 'row:' + node.Keyed.key, style: tile ? { height: '100%' } : undefined }, [draw(node.Keyed.child, fill, tile)])
       }
       if ('Text' in node) return h('span', node.Text)
       if ('Button' in node) {
         const { id } = node.Button
         return h(RuntimeButton, {
-          key: 'button:' + id, button: node.Button, fill, onActivate: () => emit('command', { op: 'click', id }),
+          key: 'button:' + id, button: node.Button, fill, tile, onActivate: () => emit('command', { op: 'click', id }),
         })
       }
       if ('Icon' in node) return h('span', { style: { display: 'inline-flex' } }, [drawIcon(node.Icon)])
