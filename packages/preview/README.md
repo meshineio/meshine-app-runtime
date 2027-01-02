@@ -12,7 +12,7 @@ flutter run -d linux
 
 It opens the widget gallery, which shows every widget of the Rust runtime with its YAML. Apps with
 `uses` in their `app.yaml` run in the Rust runtime, and other apps use blocks. The preview can't
-simulate services yet, so an app that uses one shows an error.
+simulate services yet, so an app that uses one, such as Remote Control, shows an error.
 
 - **App and screen**: any folder in `examples/` with an `app.yaml`.
 - **Live reload**: save any file in `examples/` and the phone reloads. A broken file shows

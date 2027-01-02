@@ -769,3 +769,91 @@ fn switches_and_selects_change_a_providers_values() {
         assert!(open(provider, body).1["error"].is_string());
     }
 }
+
+#[test]
+fn the_samples_load() {
+    let read = |path: &str| -> Value {
+        let text = std::fs::read_to_string(format!("../examples/{path}")).unwrap();
+        serde_yaml_ng::from_str(&text).unwrap()
+    };
+    let open = |id: &str, capabilities: &[&str], entries: Value| {
+        let mut bundle = read(&format!("{id}/app.yaml"));
+        bundle["screens"] = json!({"home": read(&format!("{id}/screens/home.yaml"))});
+        let key = "com.deskconn.remotecontrol.key.exchange";
+        let mut list = vec![json!({"id":id,"enabled":true,"manifest":true})];
+        list.extend(
+            capabilities
+                .iter()
+                .map(|id| json!({"id":id,"enabled":true,"key_exchange":key})),
+        );
+        let mut s = Session::new();
+        send(
+            &mut s,
+            json!({"op":"request_access","id":id,"capabilities":list,"optional":bundle["optional"]}),
+        );
+        let loaded = send(
+            &mut s,
+            json!({"op":"load_bundle","id":id,"bundle":bundle,
+                "providers":{"com.deskconn.remotecontrol.runtime.describe":entries}}),
+        );
+        (s, loaded)
+    };
+    let (_, hello) = open("hello-world", &[], json!([]));
+    assert_eq!(hello["tree"], json!({"Text":"Hello, world!"}));
+
+    let level = |capability: &str, id: &str, name: &str| {
+        json!({"capability":capability,"service":{"id":id,"properties":{
+            name:{"type":"integer","writable":true,"min":0,"max":100}}},
+            "routes":{name:format!("com.deskconn.remotecontrol.{name}.property")}})
+    };
+    let boolean = json!({"type":"boolean"});
+    let string = json!({"type":"string"});
+    let player = json!({"args":["string"]});
+    let route = |name: &str| format!("com.deskconn.remotecontrol.{name}.method");
+    let entries = json!([
+        level("audio-volume", "io.meshine.audio/1", "volume"),
+        level("brightness", "io.meshine.display/1", "brightness"),
+        {"capability":"audio","service":{"id":"io.meshine.mute/1","properties":{
+            "muted":{"type":"boolean","writable":true}}},
+            "routes":{"muted":"com.deskconn.remotecontrol.mute.property"}},
+        {"capability":"screen","service":{"id":"io.meshine.lock/1","methods":{"lock":{}}},
+            "methods":{"lock":route("lock")}},
+        {"capability":"media-player","service":{"id":"io.meshine.media/1","properties":{
+            "available":boolean,"playing":boolean,"has_art":boolean,"can_play_pause":boolean,
+            "can_next":boolean,"can_previous":boolean,"id":string,"player":string,"title":string,
+            "artist":string,"album":string,"art":string},
+            "methods":{"play_pause":player,"next":player,"previous":player}},
+            "snapshot":"com.deskconn.remotecontrol.media.snapshot",
+            "methods":{"play_pause":route("play_pause"),"next":route("next"),"previous":route("previous")}}
+    ]);
+    // This desktop can lock its screen but not tell whether it's locked.
+    let all = [
+        "media-player",
+        "audio-volume",
+        "audio",
+        "brightness",
+        "screen",
+    ];
+    let (mut s, loaded) = open("remote-control", &all, entries);
+    assert!(loaded["error"].is_null(), "{}", loaded["error"]);
+    let poll = send(&mut s, json!({"op":"poll_property","model":"media"}));
+    let remote = send(
+        &mut s,
+        json!({"op":"finish_property","id":poll["properties"][0]["id"],"result":{
+            "available":true,"playing":true,"has_art":false,"can_play_pause":true,"can_next":true,
+            "can_previous":false,"id":"a","player":"Player","title":"Song","artist":"Band",
+            "album":"","art":""}}),
+    );
+    let kinds: Vec<_> = remote["tree"]["Column"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node.as_object().unwrap().keys().next().unwrap().as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "Text", "Text", "Grid", "Slider", "Switch", "Slider", "Button"
+        ]
+    );
+}

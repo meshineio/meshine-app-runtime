@@ -11,4 +11,4 @@ overlay=$(mktemp)
 trap 'rm -f "$overlay"' EXIT
 node -e 'const [dest,src,path]=process.argv.slice(1);require("node:fs").writeFileSync(path,JSON.stringify({Replace:{[dest]:src}}))' \
   "$remote/runtime_property_test.go" "$PWD/integration/properties/provider_test.go" "$overlay"
-(cd "$remote" && go test -count=1 -overlay="$overlay" . -run '^TestRuntime(Property|Actions)$')
+(cd "$remote" && go test -count=1 -overlay="$overlay" . -run '^TestRuntime(Property|Actions|Sample)$')

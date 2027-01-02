@@ -2,6 +2,7 @@
 package userd_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -93,4 +94,30 @@ func recordProcessSamples(t *testing.T, caller *xconn.Session) {
 	data, err := json.Marshal(samples)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("BUNDLES"), "processes.samples"), data, 0600))
+}
+
+// The daemon accepts the samples and keeps the optional entries.
+func TestRuntimeSamples(t *testing.T) {
+	callee, caller := setupManager(t)
+	require.NoError(t, userd.NewDeskconn(false, t.TempDir()).Register(callee))
+	for id, names := range map[string][]string{
+		"hello-world":    {"app.yaml", "screens/home.yaml"},
+		"remote-control": {"app.yaml", "screens/home.yaml", "icons/app.png"},
+	} {
+		files := map[string]string{}
+		for _, name := range names {
+			data, err := os.ReadFile(filepath.Join(os.Getenv("EXAMPLES"), "..", id, name))
+			require.NoError(t, err)
+			files[name] = string(data)
+			if filepath.Ext(name) == ".png" {
+				files[name] = "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+			}
+		}
+		require.NoError(t, registerManifest(caller, files))
+		var manifest map[string]any
+		decode(t, caller.Call(common.ProcedureManifestGet).Args(id).Send(), &manifest)
+		if id == "remote-control" {
+			require.Contains(t, manifest["optional"], "io.meshine.lock-status/1")
+		}
+	}
 }
