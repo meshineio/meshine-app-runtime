@@ -149,7 +149,7 @@ impl Runtime {
         *n = n.checked_add(amount).ok_or("Integer overflow")?;
         match self.screen.resolve() {
             Ok((node, clicks)) => {
-                self.clicks = clicks;
+                self.commit(clicks);
                 Ok(node)
             }
             Err(error) => {

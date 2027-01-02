@@ -19,17 +19,26 @@ class _Run {
   int reads = 0;
   int writes = 0;
   bool offline = false;
+  bool refuse = false;
+  bool down = false;
+  final calls = <(String, Object?)>[];
   late final app = PropertyApp(
     id: fixture['id'],
     open: () => RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!)),
     host: (
-      capabilities: () async => fixture['capabilities'],
+      capabilities: () async => down ? throw TimeoutException('Timed out') : fixture['capabilities'],
       manifest: () async => fixture['manifest'],
       invoke: (keyExchange, procedure, payload) async {
         if (offline) throw TimeoutException('Timed out');
         expect(keyExchange, 'org.example.climate.key.exchange');
         if (procedure == 'org.example.climate.runtime.describe') return fixture['catalog'];
-        expect(procedure, 'org.example.climate.${name == 'status' ? 'status.snapshot' : 'target.property'}');
+        if (procedure.endsWith('.method')) {
+          calls.add((procedure, payload));
+          if (refuse) throw StateError('Refused');
+          sample = {'open': !(sample['open'] as bool)};
+          return null;
+        }
+        expect(procedure, 'org.example.climate.${name != 'app' ? 'status.snapshot' : 'target.property'}');
         if (payload is Map) {
           writes++;
           sample = {'epoch': 'a', 'revision': sample['revision'] + 1, 'value': payload['value']};
@@ -46,8 +55,12 @@ class _Run {
     app;
     await pumpEventQueue();
     final consent = state as PropertyConsent;
-    expect(consent.capability, 'climate');
-    expect(consent.writable, name == 'app');
+    expect(consent.permission, switch (name) {
+      'app' => 'read and change climate',
+      'vent' => 'read climate and run its actions',
+      _ => 'read climate',
+    });
+    expect(calls, isEmpty);
     expect(reads, 0);
     consent.allow();
     await pumpEventQueue();
@@ -105,6 +118,45 @@ void main() {
     );
   });
 
+  test('an app with only actions ends when the connection stays down', () async {
+    late void Function() tick;
+    await runZoned(
+      () async {
+        final run = _Run('vent');
+        (run.fixture['catalog'][0] as Map).remove('snapshot');
+        (run.fixture['catalog'][0]['service'] as Map).remove('properties');
+        run.fixture['manifest']['screens']['main']['body'] = {
+          'type': 'button',
+          'id': 'open',
+          'text': 'Open',
+          'on': {'click': 'vent.open(50)'},
+        };
+        run.app;
+        await pumpEventQueue();
+        final consent = run.state as PropertyConsent;
+        expect(consent.permission, 'run climate actions');
+        consent.allow();
+        for (final (down, polls) in [(true, 10), (false, 1), (true, 15)]) {
+          run.down = down;
+          for (var i = 0; i < polls; i++) {
+            tick();
+            await pumpEventQueue();
+          }
+          expect(run.state, isA<PropertyReady>());
+        }
+        tick();
+        expect(run.state, isA<PropertyFailed>());
+      },
+      zoneSpecification: ZoneSpecification(
+        createPeriodicTimer: (self, parent, zone, period, callback) {
+          final timer = parent.createPeriodicTimer(zone, const Duration(days: 1), callback);
+          tick = () => callback(timer);
+          return timer;
+        },
+      ),
+    );
+  });
+
   test('closing drops edits and setup still in flight', () async {
     final run = _Run();
     final ready = await run.open();
@@ -126,6 +178,26 @@ void main() {
     final ready = await run.open();
     expect(ready.tree['Column'][1]['Keyed']['child']['Text'], 'Lab: 21');
     run.app.close();
+  });
+
+  test('an action runs once, shows failures and refreshes values', () async {
+    final run = _Run('vent');
+    (await run.open()).send({'op': 'click', 'id': 'open'});
+    Map<String, dynamic> button() => (run.state as PropertyReady).tree['Column'][0]['Button'];
+    expect(button()['status'], 'Pending');
+    await pumpEventQueue();
+    expect(run.calls.single.$1, 'org.example.climate.vent.open.method');
+    expect(run.calls.single.$2, [50]);
+    expect(button()['text'], 'Close');
+    run.refuse = true;
+    (run.state as PropertyReady).send({'op': 'click', 'id': 'close'});
+    await pumpEventQueue();
+    expect(button()['status'], {'Error': 'The action failed or timed out.'});
+    run.fixture['capabilities'][1]['enabled'] = false;
+    (run.state as PropertyReady).send({'op': 'click', 'id': 'close'});
+    await pumpEventQueue();
+    expect(run.state, isA<PropertyFailed>());
+    expect(run.calls, hasLength(2));
   });
 
   test('an app that requires nothing opens without asking', () async {

@@ -24,12 +24,10 @@ final class PropertyFailed extends PropertyAppState {
 }
 
 final class PropertyConsent extends PropertyAppState {
-  const PropertyConsent(this.capability, this.allow, {required this.writable});
+  const PropertyConsent(this.permission, this.allow);
 
-  final String capability;
-
-  /// Whether the app can change values or only read them.
-  final bool writable;
+  /// What to ask the user to allow, such as "read and change lights".
+  final String permission;
   final void Function() allow;
 }
 
@@ -53,7 +51,7 @@ final class PropertyApp {
   final void Function(PropertyAppState) onState;
 
   RuntimeSession? _session;
-  late String _keyExchange;
+  String? _keyExchange;
   Timer? _timer;
   bool _active = true;
 
@@ -86,7 +84,7 @@ final class PropertyApp {
   Future<Object?> _call(String procedure, Object? payload) async {
     await _check();
     if (!_active) throw StateError('Closed');
-    return host.invoke(_keyExchange, procedure, payload);
+    return host.invoke(_keyExchange!, procedure, payload);
   }
 
   Future<void> _prepare(RuntimeSession Function() open) async {
@@ -94,23 +92,27 @@ final class PropertyApp {
     try {
       _session = open();
       final access = await _check();
-      if (access != null) _keyExchange = access['key_exchange'];
+      _keyExchange = access?['key_exchange'];
       final providers = access == null ? const [] : await _call(access['describe'], null);
       final bundle = await host.manifest();
       if (!_active) return;
       final loaded = _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers});
-      final routes = propertyRoutes(loaded, (_, route, payload) => _call(route, payload));
-      if (access == null) return _start(routes);
-      // Nothing is read until the user approves.
-      onState(PropertyConsent(access['capability'], () => _start(routes), writable: loaded['writable']));
+      Map<String, Invoke> bind(Map<String, dynamic> targets) =>
+          targets.map((name, target) => MapEntry(name, (payload) => _call(target['route'], payload)));
+      final routes = bind(loaded['routes']);
+      final methods = bind(loaded['methods']);
+      if (access == null) return _start(routes, methods);
+      // Nothing is read or run until the user approves.
+      onState(PropertyConsent(loaded['permission'], () => _start(routes, methods)));
     } catch (_) {
       _fail();
     }
   }
 
-  void _start(Map<String, Future<Object?> Function(Map<String, dynamic>?)> routes) {
+  void _start(Map<String, Invoke> routes, Map<String, Invoke> methods) {
     if (!_active || _timer != null) return;
     var waiting = 0;
+    late final Future<void> Function(Map<String, dynamic>) act;
     void send(Map<String, dynamic> command) {
       if (!_active) return;
       try {
@@ -120,21 +122,41 @@ final class PropertyApp {
         for (final request in response['properties'] ?? const []) {
           completeProperty(request, routes).then(send);
         }
+        for (final call in response['calls']) {
+          act(call);
+        }
       } catch (_) {
         _fail();
       }
     }
 
-    void poll() {
-      // Short failures recover. After about 30 seconds without a full reading, let the user retry.
-      if (waiting++ == 15) return _fail();
+    void refresh() {
       for (final model in routes.keys) {
         send({'op': 'poll_property', 'model': model});
       }
     }
 
-    if (routes.isEmpty) return send({'op': 'render'});
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
-    poll();
+    // Runs an action once. Its effect can show in any value.
+    act = (call) async {
+      Map<String, Object?> result;
+      try {
+        result = {'Ok': await methods['${call['alias']}.${call['method']}']!(call['args'])};
+      } catch (_) {
+        result = {'Err': 'The action failed or timed out.'};
+      }
+      send({'op': 'finish_call', 'id': call['id'], 'result': result});
+      refresh();
+    };
+
+    void poll() {
+      // Short failures recover. After about 30 seconds without a full reading, let the user retry.
+      if (waiting++ == 15) return _fail();
+      // Without values to read, only confirm that access still holds.
+      if (routes.isEmpty) return _check().then((_) => waiting = 0).ignore();
+      refresh();
+    }
+
+    if (_keyExchange != null) _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
+    routes.isEmpty ? send({'op': 'render'}) : poll();
   }
 }

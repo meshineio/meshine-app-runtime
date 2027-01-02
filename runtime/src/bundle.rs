@@ -115,6 +115,30 @@ pub(crate) struct Provider {
     routes: BTreeMap<String, String>,
     /// A read-only service returns all its properties from this route.
     snapshot: Option<String>,
+    /// Each method has its own route.
+    #[serde(default)]
+    methods: BTreeMap<String, String>,
+}
+
+/// An app opened with its provider's services.
+pub(crate) struct Loaded {
+    pub runtime: Runtime,
+    /// Routes to poll, by model or service alias.
+    pub routes: Value,
+    /// Routes the screen can call, by alias and method.
+    pub methods: Value,
+    /// What the user must approve, such as "read and change lights".
+    pub permission: Option<String>,
+}
+
+fn permission(capability: &str, reads: bool, writes: bool, acts: bool) -> String {
+    match (reads, writes, acts) {
+        (_, true, true) => format!("read and change {capability} and run its actions"),
+        (_, true, false) => format!("read and change {capability}"),
+        (true, false, true) => format!("read {capability} and run its actions"),
+        (true, false, false) => format!("read {capability}"),
+        (false, false, _) => format!("run {capability} actions"),
+    }
 }
 
 pub(crate) fn load_properties(
@@ -122,7 +146,7 @@ pub(crate) fn load_properties(
     bundle: Value,
     providers: Vec<Value>,
     access: Option<&crate::access::Access>,
-) -> Result<(Runtime, Value, bool), String> {
+) -> Result<Loaded, String> {
     let uses: BTreeMap<String, String> = serde_json::from_value(
         bundle
             .get("uses")
@@ -135,7 +159,12 @@ pub(crate) fn load_properties(
             return Err("Expected a required capability for the services".into());
         }
         let runtime = Runtime::load_bundle(app_id, bundle, BTreeMap::new())?;
-        return Ok((runtime, serde_json::json!({}), false));
+        return Ok(Loaded {
+            runtime,
+            routes: serde_json::json!({}),
+            methods: serde_json::json!({}),
+            permission: None,
+        });
     };
     let mut catalog = BTreeMap::new();
     // Other entries may use shapes this version can't read.
@@ -154,25 +183,41 @@ pub(crate) fn load_properties(
     }
     let mut grants = BTreeMap::new();
     let mut routes = serde_json::Map::new();
+    let mut methods = serde_json::Map::new();
     for (alias, id) in uses {
         let Provider {
             capability,
             service,
             routes: endpoints,
             snapshot: source,
+            methods: actions,
         } = catalog.remove(&id).ok_or("Missing approved provider")?;
         if alias.len() > 256
             || capability.len() > 256
-            || service.properties.is_empty()
+            || (service.properties.is_empty() && service.methods.is_empty())
             || routes.len() + service.properties.len() > 256
-            || !service.methods.is_empty()
+            || methods.len() + service.methods.len() > 256
             || !service.events.is_empty()
         {
-            return Err("Expected a property provider".into());
+            return Err("Expected a provider of properties or methods".into());
+        }
+        if actions.len() != service.methods.len() {
+            return Err("Expected a route for each method".into());
+        }
+        for name in service.methods.keys() {
+            let route = actions
+                .get(name)
+                .filter(|route| access.permits(route, ".method") && !name.contains('.'))
+                .ok_or("Missing method route in the provider's namespace")?;
+            methods.insert(
+                format!("{alias}.{name}"),
+                serde_json::json!({"capability":capability,"route":route}),
+            );
         }
         if let Some(route) = source {
             if !access.permits(&route, ".snapshot")
                 || !endpoints.is_empty()
+                || service.properties.is_empty()
                 || service.properties.values().any(|p| p.writable)
             {
                 return Err("Expected a read-only service in the provider's namespace".into());
@@ -225,9 +270,36 @@ pub(crate) fn load_properties(
     let writable = !runtime.screen.bindings.is_empty();
     runtime.bind_reads();
     // Aliases have no dot, unlike the models of writable properties.
-    routes.retain(|model, _| !model.contains('.') || runtime.screen.bindings.contains_key(model));
-    if routes.is_empty() {
+    routes.retain(|model, _| {
+        if model.contains('.') {
+            return runtime.screen.bindings.contains_key(model);
+        }
+        let prefix = format!("{model}.");
+        let reads = runtime.screen.reads.borrow();
+        let read = reads
+            .iter()
+            .any(|path| path == model || path.starts_with(&prefix));
+        drop(reads);
+        if !read {
+            runtime.screen.stale_snapshots.remove(model);
+        }
+        read
+    });
+    // Only offer what the screen can call.
+    methods.retain(|path, _| runtime.screen.actions.borrow().contains(path));
+    if routes.is_empty() && methods.is_empty() {
         return Err("Expected a service the screen uses".into());
     }
-    Ok((runtime, Value::Object(routes), writable))
+    let permission = permission(
+        &access.capability,
+        !routes.is_empty(),
+        writable,
+        !methods.is_empty(),
+    );
+    Ok(Loaded {
+        runtime,
+        routes: Value::Object(routes),
+        methods: Value::Object(methods),
+        permission: Some(permission),
+    })
 }

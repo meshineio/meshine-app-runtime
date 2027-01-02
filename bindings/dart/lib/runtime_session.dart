@@ -80,24 +80,24 @@ final class RuntimeSession {
   }
 }
 
+/// Calls one approved route with a JSON payload.
+typedef Invoke = Future<Object?> Function(Object? payload);
+
 /// Routes come from the host's grants, never the screen.
-Future<Map<String, dynamic>> completeProperty(
-  Map<String, dynamic> request,
-  Map<String, Future<Object?> Function(Map<String, dynamic>?)> routes,
-) async {
+Future<Map<String, dynamic>> completeProperty(Map<String, dynamic> request, Map<String, Invoke> routes) async {
   Object? result;
   try {
     final invoke = routes[request['model']];
-    if (invoke != null) result = await invoke(request['payload'] as Map<String, dynamic>?);
+    if (invoke != null) result = await invoke(request['payload']);
   } catch (_) {
     // An uncertain write must be refreshed, never retried.
   }
   return {'op': 'finish_property', 'id': request['id'], 'result': result};
 }
 
-Map<String, Future<Object?> Function(Map<String, dynamic>?)> propertyRoutes(
+Map<String, Invoke> propertyRoutes(
   Map<String, dynamic> response,
-  Future<Object?> Function(String capability, String route, Map<String, dynamic>? payload) invoke,
+  Future<Object?> Function(String capability, String route, Object? payload) invoke,
 ) {
   final routes = response['routes'] as Map<String, dynamic>;
   return routes.map(

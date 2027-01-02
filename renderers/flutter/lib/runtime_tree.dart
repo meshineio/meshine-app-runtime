@@ -145,6 +145,8 @@ class _RuntimeButton extends StatefulWidget {
 }
 
 class _RuntimeButtonState extends State<_RuntimeButton> {
+  bool get _blocked => widget.data['disabled'] as bool || widget.data['status'] == 'Pending';
+
   Future<void> _press() async {
     final question = widget.data['confirm'] as String?;
     if (question != null) {
@@ -159,7 +161,7 @@ class _RuntimeButtonState extends State<_RuntimeButton> {
         ),
       );
       // The button can be removed, disabled or ask something else while the question is open.
-      if (confirmed != true || !mounted || widget.data['disabled'] as bool || widget.data['confirm'] != question) {
+      if (confirmed != true || !mounted || _blocked || widget.data['confirm'] != question) {
         return;
       }
     }
@@ -169,10 +171,21 @@ class _RuntimeButtonState extends State<_RuntimeButton> {
   @override
   Widget build(BuildContext context) {
     final icon = manifestIcons[widget.data['icon']];
-    return ElevatedButton.icon(
-      onPressed: widget.data['disabled'] as bool ? null : _press,
-      icon: icon == null ? null : Icon(icon),
-      label: Text(widget.data['text'] as String),
+    final status = widget.data['status'];
+    return LayoutBuilder(
+      builder: (context, constraints) => Column(
+        // Fill the width of a grid cell.
+        crossAxisAlignment: constraints.hasTightWidth ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ElevatedButton.icon(
+            onPressed: _blocked ? null : _press,
+            icon: icon == null ? null : Icon(icon),
+            label: Text(widget.data['text'] as String),
+          ),
+          if (status is Map) Semantics(liveRegion: true, child: Text(status['Error'] as String)),
+        ],
+      ),
     );
   }
 }

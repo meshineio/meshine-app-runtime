@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,4 +73,44 @@ func TestRuntimeProperty(t *testing.T) {
 			require.Equal(t, proto.ChannelVolumes{16384, 8192}, device.channels)
 		})
 	}
+}
+
+func TestRuntimeActions(t *testing.T) {
+	sessions := setupRouterAndConnectSessions(t, 2)
+	device := &mutingMixer{mixer: mixer{proto.ChannelVolumes{32768}}}
+	r := remotecontrol.New(nil, nil, remotecontrol.AudioForTest(device), true)
+	require.NoError(t, r.Register(sessions[0]))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "integration/properties/actions.mjs")
+	cmd.Dir = os.Getenv("RUNTIME_ROOT")
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	output, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	var actions []string
+	lines := bufio.NewScanner(output)
+	for lines.Scan() {
+		var request struct {
+			Route   string
+			Payload any
+		}
+		require.NoError(t, json.Unmarshal(lines.Bytes(), &request))
+		reply, err := call(t, sessions[1], request.Route, request.Payload)
+		require.NoError(t, err)
+		if strings.HasSuffix(request.Route, ".method") {
+			actions = append(actions, request.Route)
+			require.Equal(t, len(actions) == 1, device.muted)
+		}
+		if len(reply) == 0 {
+			reply = []byte("null")
+		}
+		_, err = fmt.Fprintln(input, string(reply))
+		require.NoError(t, err)
+	}
+	require.NoError(t, cmd.Wait())
+	require.Equal(t, []string{remotecontrol.ProcedureMuteMethod, remotecontrol.ProcedureUnmuteMethod}, actions)
 }

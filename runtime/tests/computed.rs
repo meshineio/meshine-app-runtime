@@ -1,4 +1,4 @@
-use meshine_runtime::{Node, Runtime, Value, service::Grant};
+use meshine_runtime::{Node, Runtime, Status, Value, service::Grant};
 use std::collections::BTreeMap;
 
 const SCREEN: &str = include_str!("../../examples/runtime/computed.yaml");
@@ -13,6 +13,7 @@ fn tree(count: i64, limit: i64) -> Node {
         text: "Add".into(),
         icon: None,
         confirm: None,
+        status: Status::Ready,
         disabled: count >= limit,
     });
     Node::Column(rows)
@@ -109,4 +110,21 @@ fn follows_optimistic_service_edits_and_rollback() {
         label(app.finish_write(id, Err("denied".into())).unwrap()),
         Node::Text("false".into())
     );
+}
+
+#[test]
+fn not_inverts_conditions_and_orders_computed_values() {
+    let app = Runtime::load(
+        "
+state: { on: false, n: 1 }
+computed: { a: not b, b: not on }
+body: { type: text, text: '{{ not on }} {{ a }} {{ not n >= 2 }}' }
+",
+    )
+    .unwrap();
+    assert_eq!(app.render().unwrap(), Node::Text("true false true".into()));
+    for expr in ["not n", "not missing"] {
+        let yaml = format!("state: {{ n: 1 }}\nbody: {{ type: text, if: {expr}, text: Hi }}");
+        assert!(Runtime::load(&yaml).is_err());
+    }
 }

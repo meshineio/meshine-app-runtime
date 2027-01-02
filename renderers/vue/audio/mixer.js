@@ -38,6 +38,7 @@ export function mountMixer(session) {
       if (call.alias !== 'audio' || call.method !== 'toggleMute') throw new Error('Unexpected call')
       snapshot.muted = !snapshot.muted
       send({ op: 'snapshot', alias: 'audio', values: snapshot })
+      send({ op: 'finish_call', id: call.id, result: { Ok: null } })
     }
     for (const request of response.properties ?? []) {
       completeProperty(request, routes).then(command => {

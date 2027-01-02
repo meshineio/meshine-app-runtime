@@ -1,0 +1,86 @@
+{
+  "id": "greenhouse",
+  "capabilities": [
+    {
+      "id": "greenhouse",
+      "enabled": true,
+      "manifest": true,
+      "requires": [
+        "climate"
+      ]
+    },
+    {
+      "id": "climate",
+      "enabled": true,
+      "key_exchange": "org.example.climate.key.exchange"
+    }
+  ],
+  "manifest": {
+    "app": {
+      "id": "greenhouse"
+    },
+    "uses": {
+      "vent": "org.example.vent/1"
+    },
+    "entry_screen": "main",
+    "screens": {
+      "main": {
+        "id": "main",
+        "body": {
+          "type": "column",
+          "children": [
+            {
+              "type": "button",
+              "if": "not vent.open",
+              "id": "open",
+              "text": "Open",
+              "on": {
+                "click": "vent.open(50)"
+              }
+            },
+            {
+              "type": "button",
+              "if": "vent.open",
+              "id": "close",
+              "text": "Close",
+              "on": {
+                "click": "vent.close()"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "catalog": [
+    {
+      "capability": "climate",
+      "service": {
+        "id": "org.example.vent/1",
+        "properties": {
+          "open": {
+            "type": "boolean"
+          }
+        },
+        "methods": {
+          "open": {
+            "args": [
+              "integer"
+            ]
+          },
+          "close": {},
+          "calibrate": {}
+        }
+      },
+      "snapshot": "org.example.climate.status.snapshot",
+      "methods": {
+        "open": "org.example.climate.vent.open.method",
+        "close": "org.example.climate.vent.close.method",
+        "calibrate": "org.example.climate.vent.calibrate.method"
+      }
+    }
+  ],
+  "sample": {
+    "open": false
+  }
+}

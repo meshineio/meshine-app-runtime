@@ -166,8 +166,37 @@ The route takes an empty payload and returns every property in one object,
 so values that belong together stay consistent. It appears in the load
 response under the service's alias. Poll that alias with `poll_property`
 like a model. An incomplete or invalid reply leaves the screen unready
-until a later poll succeeds. The load response's `writable` tells whether
-the screen can change anything.
+until a later poll succeeds.
+
+## Actions
+
+A provider can add methods to any service, or offer only methods. Each has
+its own route ending in `.method`, in the provider's namespace.
+
+```json
+{
+  "capability": "climate",
+  "service": {
+    "id": "org.example.vent/1",
+    "properties": {"open": {"type": "boolean"}},
+    "methods": {"open": {"args": ["integer"]}, "close": {}}
+  },
+  "snapshot": "org.example.climate.status.snapshot",
+  "methods": {
+    "open": "org.example.climate.vent.open.method",
+    "close": "org.example.climate.vent.close.method"
+  }
+}
+```
+
+A route takes a JSON array with the arguments. The load response's `methods`
+lists only the ones the screen calls. Route each entry of `calls` once and
+answer with `finish_call`. Never retry a call, because it may have run
+without an answer. Until it finishes, its button is disabled. A failure
+shows below the button until the next click.
+
+The load response's `permission` says what to ask the user, such as "read
+climate and run its actions". It is null for an app that requires nothing.
 
 ## Property apps
 
@@ -179,10 +208,10 @@ authenticated calls with timeouts (`capabilities`, `manifest` and
 | State | Show |
 | --- | --- |
 | loading | A progress indicator |
-| consent | A prompt naming the capability, to read or also change it per `writable`. Call `allow` once approved |
+| consent | A prompt asking to allow `permission`. Call `allow` once approved |
 | ready | `RuntimeTree` with the tree and `send` |
 | failed | A retry action that opens the app again |
 
 Before approval it only reads the catalog and manifest. Close it when the screen closes or goes to the background. That ends the
 approval, including for calls still in flight. Capabilities are checked
-before every read and write.
+before every read, write and action. Values refresh as soon as an action finishes.
