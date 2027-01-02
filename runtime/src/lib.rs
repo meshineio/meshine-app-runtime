@@ -69,6 +69,12 @@ struct Screen {
     budget: std::cell::Cell<usize>,
     #[serde(skip)]
     stale_snapshots: BTreeSet<String>,
+    /// Calls without an assigned result, by the button that started them.
+    #[serde(skip)]
+    presses: BTreeMap<String, Request>,
+    /// Service methods the screen can call, recorded like `reads`.
+    #[serde(skip)]
+    actions: std::cell::RefCell<BTreeSet<String>>,
     /// Service paths the screen has looked up. Loading walks every template once.
     #[serde(skip)]
     reads: std::cell::RefCell<BTreeSet<String>>,
@@ -201,6 +207,9 @@ pub enum Node {
         #[serde(skip_serializing_if = "Option::is_none")]
         confirm: Option<String>,
         disabled: bool,
+        /// Ready unless the button's own action is running or failed.
+        #[serde(skip_serializing_if = "Status::is_ready")]
+        status: Status,
     },
     Slider {
         id: usize,
@@ -292,13 +301,18 @@ impl Scope<'_> {
             matches!(self.state.get(root), Some(Value::Object(_)))
                 && fields.clone().next().is_some()
         };
-        dynamic
+        let deferred = dynamic
             && fields.all(|field| {
                 !field.is_empty()
                     && field
                         .chars()
                         .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
-            })
+            });
+        // Loading skips the lookup, which would record the read.
+        if deferred && self.services.contains_key(root) {
+            self.screen.reads.borrow_mut().insert(expr.trim().into());
+        }
+        deferred
     }
 
     fn action(&self, text: &str) -> Result<Arc<Action>, String> {
@@ -346,6 +360,9 @@ impl Scope<'_> {
             .get(alias)
             .and_then(|s| s.methods.get(method))
             .ok_or_else(|| format!("Unknown method '{path}'"))?;
+        if !self.screen.actions.borrow().contains(path) {
+            self.screen.actions.borrow_mut().insert(path.into());
+        }
         let inputs: Vec<_> = if args.trim().is_empty() {
             vec![]
         } else {
@@ -442,6 +459,9 @@ fn integer(state: &Scope, expr: &str) -> Result<i64, String> {
 }
 
 fn evaluate(state: &Scope, expr: &str) -> Result<Value, String> {
+    if let Some(condition) = expr.trim().strip_prefix("not ") {
+        return Ok(Value::Boolean(!boolean(state, condition)?));
+    }
     if let Some((left, right)) = expr.split_once(">=") {
         return Ok(Value::Boolean(
             integer(state, left)? >= integer(state, right)?,
@@ -706,7 +726,16 @@ impl Kind {
                     .as_deref()
                     .map_or(Ok(false), |expr| boolean(scope, expr))?;
                 let action = scope.action(on.click.trim())?;
-                if clicks.insert(id.clone(), (disabled, action)).is_some() {
+                let status = match scope.screen.presses.get(&id) {
+                    Some(Request::Loading(_)) => Status::Pending,
+                    Some(Request::Failed(message)) => {
+                        scope.screen.spend(message.len())?;
+                        Status::Error(message.clone())
+                    }
+                    None => Status::Ready,
+                };
+                let blocked = disabled || status == Status::Pending;
+                if clicks.insert(id.clone(), (blocked, action)).is_some() {
                     return Err(format!("Duplicate button ID '{id}'"));
                 }
                 Node::Button {
@@ -715,6 +744,7 @@ impl Kind {
                     icon: optional(icon, scope)?,
                     confirm: optional(confirm, scope)?,
                     disabled,
+                    status,
                 }
             }
         })
@@ -757,7 +787,10 @@ impl Screen {
             // take a local state name and cannot depend on computed properties.
             let inputs: BTreeSet<_> = expr
                 .split(">=")
-                .map(str::trim)
+                .map(|input| {
+                    let input = input.trim();
+                    input.strip_prefix("not ").unwrap_or(input).trim()
+                })
                 .filter(|input| self.computed.contains_key(*input))
                 .collect();
             dependencies.insert(name, inputs);
@@ -898,6 +931,7 @@ impl Runtime {
     fn require_reload(&mut self) -> Result<Node, String> {
         self.screen.reload_required = true;
         self.screen.requests.clear();
+        self.screen.presses.clear();
         self.screen.bindings.clear();
         self.calls.clear();
         self.writes.clear();
@@ -970,7 +1004,7 @@ impl Runtime {
             self.replace(name, value)
         } else {
             self.screen.resolve().map(|(node, clicks)| {
-                self.clicks = clicks;
+                self.commit(clicks);
                 node
             })
         };
@@ -983,8 +1017,58 @@ impl Runtime {
         result
     }
 
+    // A failure is forgotten once its button is gone.
+    fn commit(&mut self, clicks: Clicks) {
+        self.screen.presses.retain(|button, request| {
+            matches!(request, Request::Loading(_)) || clicks.contains_key(button)
+        });
+        self.clicks = clicks;
+    }
+
+    // Show an unassigned call on its button.
+    fn press(&mut self, button: &str, request: Option<Request>) -> Result<Node, String> {
+        let previous = self.screen.presses.remove(button);
+        if let Some(request) = request {
+            self.screen.presses.insert(button.into(), request);
+        }
+        match self.screen.resolve() {
+            Ok((node, clicks)) => {
+                self.commit(clicks);
+                Ok(node)
+            }
+            Err(error) => {
+                self.screen.presses.remove(button);
+                if let Some(previous) = previous {
+                    self.screen.presses.insert(button.into(), previous);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Complete a call without an assigned result. Returns None for any other call.
+    pub(crate) fn finish_press(
+        &mut self,
+        id: u64,
+        error: Option<String>,
+    ) -> Option<Result<Node, String>> {
+        let (button, _) =
+            self.screen.presses.iter().find(
+                |(_, request)| matches!(request, Request::Loading(current) if *current == id),
+            )?;
+        let button = button.clone();
+        let request = error.map(|error| Request::Failed(display_error(error)));
+        Some(
+            self.press(&button, request)
+                .or_else(|_| self.require_reload()),
+        )
+    }
+
     /// Only the latest request for a local state variable may replace its value.
     pub fn finish_call(&mut self, id: u64, result: Result<Value, String>) -> Result<Node, String> {
+        if let Some(done) = self.finish_press(id, result.as_ref().err().cloned()) {
+            return done;
+        }
         let Some((name, _)) =
             self.screen.requests.iter().find(
                 |(_, request)| matches!(request, Request::Loading(current) if *current == id),
@@ -1016,7 +1100,7 @@ impl Runtime {
         let previous = std::mem::replace(slot, value);
         match self.screen.resolve() {
             Ok((node, clicks)) => {
-                self.clicks = clicks;
+                self.commit(clicks);
                 Ok(node)
             }
             Err(error) => {
@@ -1046,7 +1130,7 @@ impl Runtime {
                 call.id = self.next_id;
                 let tree = match target.clone() {
                     Some(name) => self.transition(&name, Some(Request::Loading(call.id)), None)?,
-                    None => self.render()?,
+                    None => self.press(id, Some(Request::Loading(call.id)))?,
                 };
                 self.next_id += 1;
                 self.calls.push(call);

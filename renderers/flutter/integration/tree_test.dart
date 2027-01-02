@@ -87,6 +87,40 @@ void main() {
     ),
   );
 
+  testWidgets('a running action disables its button and a failure shows below it', (tester) async {
+    Map<String, dynamic> button(Object status) => {
+      'Button': {'id': 'go', 'text': 'Go', 'disabled': false, 'status': status},
+    };
+    bool enabled() => tester.widget<ButtonStyleButton>(find.bySubtype<ButtonStyleButton>()).enabled;
+    await tester.pumpWidget(host(button('Pending')));
+    expect(enabled(), isFalse);
+    await tester.pumpWidget(host(button({'Error': 'Jammed'})));
+    expect(enabled(), isTrue);
+    expect(find.text('Jammed'), findsOneWidget);
+  });
+
+  testWidgets('a button fills a grid cell but not a column', (tester) async {
+    Map<String, dynamic> button(String id) => {
+      'Button': {'id': id, 'text': id, 'disabled': false},
+    };
+    await tester.pumpWidget(
+      host({
+        'Column': [
+          button('a'),
+          {
+            'Grid': {
+              'columns': 2,
+              'children': [button('b')],
+            },
+          },
+        ],
+      }),
+    );
+    double width(String id) => tester.getSize(find.widgetWithText(ElevatedButton, id)).width;
+    expect(width('a'), lessThan(200));
+    expect(width('b'), (800 - 32 - 12) / 2);
+  });
+
   testWidgets('narrow and nested grids still lay out', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;

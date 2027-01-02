@@ -24,7 +24,10 @@ export type RuntimeNode =
       status: 'Ready' | 'Stale' | 'Pending' | { Error: string }
     } }
 
-type RuntimeButtonNode = { id: string; text: string; icon?: string; confirm?: string; disabled: boolean }
+type RuntimeButtonNode = {
+  id: string; text: string; icon?: string; confirm?: string; disabled: boolean
+  status?: 'Pending' | { Error: string }
+}
 
 export type RuntimeInput =
   | { op: 'click'; id: string }
@@ -43,12 +46,14 @@ function drawIcon(name: string): VNode | null {
 
 // Sends the click, after asking when the button has a question.
 const RuntimeButton = defineComponent({
-  props: { button: { type: Object as PropType<RuntimeButtonNode>, required: true } },
+  // Fill the width of a grid cell.
+  props: { button: { type: Object as PropType<RuntimeButtonNode>, required: true }, fill: Boolean },
   emits: { activate: () => true },
   setup(props, { emit }) {
     const asking = ref(false)
     return () => {
-      const { text, icon, confirm, disabled } = props.button
+      const { text, icon, confirm, status } = props.button
+      const disabled = props.button.disabled || status === 'Pending'
       if (asking.value && confirm !== undefined) {
         return h('div', { role: 'alertdialog', 'aria-label': confirm, style: inline }, [
           h('span', confirm),
@@ -58,11 +63,14 @@ const RuntimeButton = defineComponent({
           }, text),
         ])
       }
-      return h('button', {
-        type: 'button', disabled,
-        style: { alignSelf: 'start', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
+      const button = h('button', {
+        type: 'button', disabled, 'aria-busy': status === 'Pending',
+        style: { width: props.fill ? '100%' : undefined, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' },
         onClick: () => { if (confirm === undefined) emit('activate'); else asking.value = true },
       }, icon === undefined ? text : [drawIcon(icon), text])
+      return h('div', { style: { alignSelf: 'start' } }, [
+        button, typeof status === 'object' ? h('div', { role: 'alert' }, status.Error) : null,
+      ])
     }
   },
 })
@@ -74,26 +82,26 @@ export const RuntimeTree = defineComponent({
   },
   emits: { command: (_command: RuntimeInput) => true },
   setup(props, { emit }) {
-    function draw(node: RuntimeNode): VNode {
+    function draw(node: RuntimeNode, fill = false): VNode {
       if ('Column' in node) {
-        return h('div', { style: stack }, node.Column.map(draw))
+        return h('div', { style: stack }, node.Column.map(child => draw(child)))
       }
-      if ('Row' in node) return h('div', { style: inline }, node.Row.map(draw))
+      if ('Row' in node) return h('div', { style: inline }, node.Row.map(child => draw(child)))
       if ('Grid' in node) {
         const gridTemplateColumns = `repeat(${node.Grid.columns}, minmax(0, 1fr))`
-        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px' } }, node.Grid.children.map(draw))
+        return h('div', { style: { display: 'grid', gridTemplateColumns, gap: '12px' } }, node.Grid.children.map(child => draw(child, true)))
       }
       if ('Component' in node) {
         return h('div', { key: 'component:' + node.Component.id }, [draw(node.Component.child)])
       }
       if ('Keyed' in node) {
-        return h('div', { key: 'row:' + node.Keyed.key }, [draw(node.Keyed.child)])
+        return h('div', { key: 'row:' + node.Keyed.key }, [draw(node.Keyed.child, fill)])
       }
       if ('Text' in node) return h('span', node.Text)
       if ('Button' in node) {
         const { id } = node.Button
         return h(RuntimeButton, {
-          key: 'button:' + id, button: node.Button, onActivate: () => emit('command', { op: 'click', id }),
+          key: 'button:' + id, button: node.Button, fill, onActivate: () => emit('command', { op: 'click', id }),
         })
       }
       if ('Icon' in node) return h('span', { style: { display: 'inline-flex' } }, [drawIcon(node.Icon)])

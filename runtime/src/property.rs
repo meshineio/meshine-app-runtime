@@ -79,6 +79,18 @@ impl Properties {
         }}))
     }
 
+    /// Ignore reads that started before a change, so the next poll reads again.
+    pub fn discard_reads(&mut self) {
+        for snapshot in self.snapshots.values_mut() {
+            snapshot.pending = None;
+        }
+        for property in self.models.values_mut() {
+            if matches!(property.pending, Some(Request::Read(_))) {
+                property.pending = None;
+            }
+        }
+    }
+
     pub fn disconnect(&mut self, model: &str) {
         self.models.remove(model);
     }

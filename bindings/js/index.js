@@ -86,15 +86,17 @@ export function openPropertyApp({ id, open, host, onState }) {
       const bundle = await host.manifest()
       if (!active) return
       const loaded = sendRuntime(session, { op: 'load_bundle', id, bundle, providers })
-      const routes = propertyRoutes(loaded, (_, route, payload) => call(route, payload))
-      if (!access) return start(routes)
-      // Nothing is read until the user approves.
-      onState({ status: 'consent', capability: access.capability, writable: loaded.writable, allow: () => start(routes) })
+      const invoke = (_, route, payload) => call(route, payload)
+      const routes = propertyRoutes(loaded, invoke)
+      const methods = propertyRoutes({ routes: loaded.methods }, invoke)
+      if (!access) return start(routes, methods)
+      // Nothing is read or run until the user approves.
+      onState({ status: 'consent', permission: loaded.permission, allow: () => start(routes, methods) })
     } catch {
       fail()
     }
   }
-  function start(routes) {
+  function start(routes, methods) {
     if (!active || timer) return
     let waiting = 0
     function send(command) {
@@ -107,18 +109,35 @@ export function openPropertyApp({ id, open, host, onState }) {
         for (const request of response.properties ?? []) {
           completeProperty(request, routes).then(send)
         }
+        response.calls.forEach(act)
       } catch {
         fail()
       }
     }
+    function refresh() {
+      for (const model of routes.keys()) send({ op: 'poll_property', model })
+    }
+    // Runs an action once. Its effect can show in any value.
+    async function act({ id, alias, method, args }) {
+      let result
+      try {
+        result = { Ok: await methods.get(`${alias}.${method}`)(args) ?? null }
+      } catch {
+        result = { Err: 'The action failed or timed out.' }
+      }
+      send({ op: 'finish_call', id, result })
+      refresh()
+    }
     function poll() {
       // Short failures recover. After about 30 seconds without a full reading, let the user retry.
       if (waiting++ === 15) return fail()
-      for (const model of routes.keys()) send({ op: 'poll_property', model })
+      // Without values to read, only confirm that access still holds.
+      if (!routes.size) return void check().then(() => { waiting = 0 }, () => {})
+      refresh()
     }
-    if (!routes.size) return send({ op: 'render' })
-    timer = setInterval(poll, 2000)
-    poll()
+    if (access) timer = setInterval(poll, 2000)
+    if (routes.size) poll()
+    else send({ op: 'render' })
   }
   prepare()
   return close

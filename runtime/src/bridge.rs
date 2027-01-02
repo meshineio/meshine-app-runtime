@@ -142,15 +142,19 @@ impl Session {
                         return Err("Choose providers or explicit grants".into());
                     }
                     let access = self.access.as_ref().ok_or("Request access first")?;
-                    let (runtime, models, writable) =
-                        crate::bundle::load_properties(&id, bundle, providers, access.as_ref())?;
+                    let crate::bundle::Loaded {
+                        runtime,
+                        routes: models,
+                        methods,
+                        permission,
+                    } = crate::bundle::load_properties(&id, bundle, providers, access.as_ref())?;
                     self.provider_mode = true;
                     for alias in models.as_object().into_iter().flatten().map(|(key, _)| key) {
                         if !alias.contains('.') {
                             self.properties.add_snapshot(alias);
                         }
                     }
-                    routes = Some((models, writable));
+                    routes = Some((models, methods, permission));
                     runtime
                 }
                 _ => unreachable!(),
@@ -202,9 +206,20 @@ impl Session {
                 Err(_) => app.invalidate_write(id),
             },
             Command::FinishCall { id, result } => {
-                let outcome = serde_json::from_value(result)
-                    .unwrap_or_else(|_| Err("Unsupported method result".into()));
-                app.finish_call(id, outcome)
+                self.properties.discard_reads();
+                // Without an assignment, only success or failure matters.
+                let error = match result.get("Ok") {
+                    Some(_) => None,
+                    None => Some(result["Err"].as_str().unwrap_or("Action failed").into()),
+                };
+                match app.finish_press(id, error) {
+                    Some(done) => done,
+                    None => app.finish_call(
+                        id,
+                        serde_json::from_value(result)
+                            .unwrap_or_else(|_| Err("Unsupported method result".into())),
+                    ),
+                }
             }
         }?;
         let mut writes = app.take_writes();
@@ -230,9 +245,10 @@ impl Session {
             response["properties_ready"] =
                 json!(app.properties_ready() && self.properties.snapshots_ready());
         }
-        if let Some((routes, writable)) = routes {
-            response["writable"] = json!(writable);
+        if let Some((routes, methods, permission)) = routes {
+            response["permission"] = json!(permission);
             response["routes"] = routes;
+            response["methods"] = methods;
         }
         Ok(response.to_string())
     }

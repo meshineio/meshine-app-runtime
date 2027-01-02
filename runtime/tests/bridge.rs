@@ -242,7 +242,7 @@ fn an_app_that_requires_nothing_needs_no_provider() {
     for requires in [Value::Null, json!([])] {
         let loaded = open(requires, json!({}));
         assert_eq!(loaded["routes"], json!({}));
-        assert_eq!(loaded["writable"], false);
+        assert_eq!(loaded["permission"], Value::Null);
         assert_eq!(loaded["properties_ready"], true);
     }
     assert!(open(json!([]), json!({"room":"org.example.climate/1"}))["error"].is_string());
@@ -269,7 +269,7 @@ fn read_only_services_poll_one_snapshot() {
         assert!(send(&mut s, load(provider))["error"].is_string());
     }
     let loaded = send(&mut s, load(provider.clone()));
-    assert_eq!(loaded["writable"], false);
+    assert_eq!(loaded["permission"], "read climate");
     assert_eq!(loaded["properties_ready"], false);
     assert_eq!(
         loaded["routes"]["building"]["route"],
@@ -343,7 +343,7 @@ fn displayed_writable_properties_are_read_before_the_screen_is_ready() {
         provider.clone(),
     );
     assert_eq!(loaded["routes"].as_object().unwrap().len(), 2);
-    assert_eq!(loaded["writable"], true);
+    assert_eq!(loaded["permission"], "read and change climate");
     let sample = json!({"epoch":"a","revision":1,"value":40});
     let partial = reading(&mut s, "room.target", sample.clone());
     assert_eq!(partial["properties_ready"], false);
@@ -353,7 +353,7 @@ fn displayed_writable_properties_are_read_before_the_screen_is_ready() {
 
     let (_, loaded) = climate(text, provider);
     assert_eq!(loaded["routes"].as_object().unwrap().len(), 1);
-    assert_eq!(loaded["writable"], false);
+    assert_eq!(loaded["permission"], "read climate");
 }
 
 #[test]
@@ -369,4 +369,138 @@ fn object_fields_wait_for_the_first_snapshot() {
     let ready = reading(&mut s, "room", json!({"info":{"name":"Lab"}}));
     assert_eq!(ready["properties_ready"], true);
     assert_eq!(ready["tree"]["Text"], "Lab");
+}
+
+#[test]
+fn methods_reach_only_routes_the_screen_calls() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/vent.json")).unwrap();
+    let open = |change: &dyn Fn(&mut Value)| {
+        let mut s = Session::new();
+        let mut provider = fixture["catalog"][0].clone();
+        change(&mut provider);
+        send(
+            &mut s,
+            json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
+        );
+        let loaded = send(
+            &mut s,
+            json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[provider]}),
+        );
+        (s, loaded)
+    };
+    let (mut s, loaded) = open(&|_| ());
+    let methods = loaded["methods"].as_object().unwrap();
+    assert_eq!(
+        methods.keys().collect::<Vec<_>>(),
+        ["vent.close", "vent.open"]
+    );
+    assert_eq!(
+        methods["vent.open"]["route"],
+        "org.example.climate.vent.open.method"
+    );
+    for route in [
+        json!("org.example.other.open.method"),
+        json!("org.example.climate.target.property"),
+        Value::Null,
+    ] {
+        let (_, refused) = open(&|provider| provider["methods"]["open"] = route.clone());
+        assert!(refused["error"].is_string(), "{route}");
+    }
+    let (_, missing) = open(&|provider| {
+        provider["methods"].as_object_mut().unwrap().remove("open");
+    });
+    assert!(missing["error"].is_string());
+
+    let poll = send(&mut s, json!({"op":"poll_property","model":"vent"}));
+    let id = &poll["properties"][0]["id"];
+    send(
+        &mut s,
+        json!({"op":"finish_property","id":id,"result":{"open":false}}),
+    );
+    let click = json!({"op":"click","id":"open"});
+    let button = |response: &Value| response["tree"]["Column"][0]["Button"].clone();
+    let started = send(&mut s, click.clone());
+    assert_eq!(started["calls"][0]["args"], json!([50]));
+    assert_eq!(button(&started)["status"], "Pending");
+    assert!(send(&mut s, click.clone())["error"].is_string());
+    let finish = |id: &Value, result: Value| json!({"op":"finish_call","id":id,"result":result});
+    let failed = send(
+        &mut s,
+        finish(&started["calls"][0]["id"], json!({"Err":"Jammed"})),
+    );
+    assert_eq!(button(&failed)["status"]["Error"], "Jammed");
+    let again = send(&mut s, click);
+    // A late reply to the first call changes nothing.
+    let late = send(
+        &mut s,
+        finish(&started["calls"][0]["id"], json!({"Ok":null})),
+    );
+    assert_eq!(button(&late)["status"], "Pending");
+    let done = send(&mut s, finish(&again["calls"][0]["id"], json!({"Ok":null})));
+    assert_eq!(button(&done).get("status"), None);
+}
+
+fn open_vent(body: Value, change: impl Fn(&mut Value)) -> (Session, Value) {
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/vent.json")).unwrap();
+    fixture["manifest"]["screens"]["main"]["body"] = body;
+    change(&mut fixture["catalog"][0]);
+    let mut s = Session::new();
+    send(
+        &mut s,
+        json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
+    );
+    let loaded = send(
+        &mut s,
+        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":fixture["catalog"]}),
+    );
+    (s, loaded)
+}
+
+#[test]
+fn only_services_the_screen_reads_are_polled() {
+    let act = json!({"type":"button","id":"open","text":"Open","on":{"click":"vent.open(50)"}});
+    let (_, loaded) = open_vent(act, |_| ());
+    assert_eq!(loaded["permission"], "run climate actions");
+    assert_eq!(loaded["routes"], json!({}));
+    assert_eq!(loaded["properties_ready"], true);
+    assert_eq!(loaded["tree"]["Button"]["text"], "Open");
+    // Fields of an object are unknown while loading but still count as a read.
+    let text = json!({"type":"text","text":"{{ vent.info.name }}"});
+    let (_, loaded) = open_vent(text, |provider| {
+        provider["service"]["properties"] = json!({"info":{"type":"object"}});
+    });
+    assert_eq!(loaded["permission"], "read climate");
+    assert!(loaded["routes"]["vent"].is_object());
+}
+
+#[test]
+fn a_finished_action_outdates_earlier_reads_and_hidden_failures() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/vent.json")).unwrap();
+    let body = fixture["manifest"]["screens"]["main"]["body"].clone();
+    let (mut s, _) = open_vent(body, |_| ());
+    let poll = json!({"op":"poll_property","model":"vent"});
+    let read =
+        |id: &Value, open: bool| json!({"op":"finish_property","id":id,"result":{"open":open}});
+    let request = send(&mut s, poll.clone())["properties"][0]["id"].clone();
+    send(&mut s, read(&request, false));
+    let early = send(&mut s, poll.clone())["properties"][0]["id"].clone();
+    let call = send(&mut s, json!({"op":"click","id":"open"}))["calls"][0]["id"].clone();
+    // The action took effect, although its answer was lost.
+    send(
+        &mut s,
+        json!({"op":"finish_call","id":call,"result":{"Err":"Timed out"}}),
+    );
+    let fresh = send(&mut s, poll.clone())["properties"][0]["id"].clone();
+    assert!(fresh.is_u64());
+    let shown = send(&mut s, read(&fresh, true));
+    assert_eq!(shown["tree"]["Column"][0]["Button"]["text"], "Close");
+    assert_eq!(send(&mut s, read(&early, false))["tree"], shown["tree"]);
+
+    let later = send(&mut s, poll)["properties"][0]["id"].clone();
+    let again = send(&mut s, read(&later, false));
+    assert_eq!(again["tree"]["Column"][0]["Button"]["text"], "Open");
+    assert_eq!(again["tree"]["Column"][0]["Button"].get("status"), None);
 }

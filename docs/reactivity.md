@@ -45,7 +45,8 @@ display the same state.
 ```
 
 Local state supports signed integers, Booleans, strings, lists and objects. Expressions can read
-a name, use a literal or compare two integers with `>=`. Use braces inside
+a name, use a literal, compare two integers with `>=` or invert a condition
+with `not`. Use braces inside
 text and write expressions directly under `bind`. Progress requires an
 integer. A button's optional `disabled` binding requires a Boolean and
 defaults to false. Loading checks hidden widgets and empty list templates. Row data and fields inside objects have no declared schema. They are

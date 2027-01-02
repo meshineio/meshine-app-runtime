@@ -8,6 +8,12 @@ pub enum Status {
     Error(String),
 }
 
+impl Status {
+    pub(crate) fn is_ready(&self) -> bool {
+        *self == Self::Ready
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Write {
     pub id: u64,

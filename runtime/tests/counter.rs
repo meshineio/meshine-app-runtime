@@ -1,4 +1,4 @@
-use meshine_runtime::{Node, Runtime};
+use meshine_runtime::{Node, Runtime, Status};
 const YAML: &str = include_str!("../../examples/runtime/counter.yaml");
 
 fn tree(n: i64) -> Node {
@@ -9,6 +9,7 @@ fn tree(n: i64) -> Node {
             text: "Increment".into(),
             icon: None,
             confirm: None,
+            status: Status::Ready,
             disabled: false,
         },
     ])

@@ -1,4 +1,4 @@
-use meshine_runtime::{Node, Runtime};
+use meshine_runtime::{Node, Runtime, Status};
 
 const YAML: &str = include_str!("../../examples/runtime/limit.yaml");
 
@@ -11,6 +11,7 @@ fn tree(count: i64, disabled: bool) -> Node {
             text: "Next".into(),
             icon: None,
             confirm: None,
+            status: Status::Ready,
             disabled,
         },
     ])

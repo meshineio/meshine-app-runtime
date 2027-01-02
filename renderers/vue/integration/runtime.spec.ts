@@ -101,6 +101,26 @@ test('focus follows a button when a conditional sibling appears', async () => {
   }
 })
 
+test('a running action disables its button and a failure shows below it', async () => {
+  const button = { id: 'go', text: 'Go', disabled: false }
+  const view = mount(RuntimeTree, { props: { tree: { Button: { ...button, status: 'Pending' } } } })
+  expect(view.get('button').element.disabled).toBe(true)
+  await view.setProps({ tree: { Button: { ...button, status: { Error: 'Jammed' } } } })
+  expect(view.get('button').element.disabled).toBe(false)
+  expect(view.get('[role=alert]').text()).toBe('Jammed')
+  view.unmount()
+})
+
+test('a button fills a grid cell but not a column', () => {
+  const button = (id: string): RuntimeNode => ({ Button: { id, text: id, disabled: false } })
+  const tree: RuntimeNode = { Column: [
+    button('a'), { Grid: { columns: 2, children: [button('b'), { Keyed: { key: 'c', child: button('c') } }] } },
+  ] }
+  const view = mount(RuntimeTree, { props: { tree } })
+  expect(view.findAll('button').map(b => b.element.style.width)).toEqual(['', '100%', '100%'])
+  view.unmount()
+})
+
 test('only the slider thumb is limited to the edit range', () => {
   const tree: RuntimeNode = {
     Slider: { id: 0, model: 'audio.volume', min: 0, max: 80, value: 90, status: 'Ready' },

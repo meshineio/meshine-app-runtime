@@ -124,8 +124,8 @@ The host drains `take_calls()` and returns each assigned result to the
 same runtime with `finish_call(call.id, Ok(value))` or
 `finish_call(call.id, Err(message))`. Use a display-safe message. The runtime caps provider errors at 1024 bytes. On
 disconnect, report failures for outstanding calls. The runtime never
-replays calls. Calls without an assignment keep their existing behavior
-and have no result state.
+replays calls. A call without an assignment shows its progress and any
+error on the button that started it, so finish it too.
 
 A target must be a top-level local variable matching the method's declared
 result type. Its previous value stays visible during loading and on failure.
