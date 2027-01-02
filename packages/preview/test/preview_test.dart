@@ -14,7 +14,7 @@ void main() {
   group('Workspace', () {
     test('finds the repository and its example apps', () {
       expect(Directory(p.join(workspace.root, 'blocks')).existsSync(), isTrue);
-      expect(workspace.apps(), containsAll(['examples/hello-world', 'examples/remote-control']));
+      expect(workspace.apps(), containsAll(['examples/gallery', 'examples/hello-world', 'examples/remote-control']));
     });
 
     test('loads every example the way the desktop resolves it', () {
@@ -169,6 +169,68 @@ layout:
     });
   });
 
+  testWidgets('runs the gallery in the Rust runtime and keeps it when an edit is invalid', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('preview_gallery');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Link(p.join(dir.path, 'runtime')).createSync(p.join(workspace.root, 'runtime'));
+    final source = workspace.appDirectory('examples/gallery');
+    for (final name in ['app.yaml', 'screens/home.yaml']) {
+      final file = File(p.join(dir.path, 'examples', 'gallery', name))..parent.createSync(recursive: true);
+      file.writeAsStringSync(File(p.join(source, name)).readAsStringSync());
+    }
+
+    await tester.pumpWidget(PreviewApp(workspace: Workspace(dir.path)));
+    await tester.pump();
+    await tester.tap(find.text('Add one (0 of 5)'));
+    await tester.pump();
+    expect(find.text('Add one (1 of 5)'), findsOneWidget);
+
+    final screen = File(p.join(dir.path, 'examples', 'gallery', 'screens', 'home.yaml'));
+    screen.writeAsStringSync(screen.readAsStringSync().replaceFirst('type: switch', 'type: swich'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(find.textContaining('unknown variant `swich`'), findsOneWidget);
+    expect(find.text('Add one (1 of 5)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('opens the chosen screen once its file is fixed', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('preview_fixed');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    Link(p.join(dir.path, 'runtime')).createSync(p.join(workspace.root, 'runtime'));
+    void write(String name, String text) => File(p.join(dir.path, 'examples', 'a', name))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(text);
+    write('app.yaml', 'app: {id: a, name: A}\nuses: {}\nentry_screen: home\nscreens: [home.yaml, more.yaml]\n');
+    write('home.yaml', 'id: home\nbody: {type: text, text: First screen}\n');
+    write('more.yaml', 'id: more\nbody: {type: txt, text: Second screen}\n');
+
+    await tester.pumpWidget(PreviewApp(workspace: Workspace(dir.path)));
+    await tester.pump();
+    await tester.tap(find.text('home').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('more').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('unknown variant `txt`'), findsOneWidget);
+    expect(find.text('First screen'), findsOneWidget);
+
+    write('more.yaml', 'id: more\nbody: {type: text, text: Second screen}\n');
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    expect(find.text('Second screen'), findsOneWidget);
+    expect(find.textContaining('unknown variant'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('draws Remote Control on the phone with the fake desktop', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
@@ -179,6 +241,15 @@ layout:
       await Future<void>.delayed(const Duration(milliseconds: 400));
     });
     await tester.pump();
+
+    await tester.tap(find.text('examples/gallery').first);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('examples/remote-control').last);
+      await tester.pump();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pumpAndSettle();
 
     expect(find.text('Remote Control'), findsWidgets);
     expect(find.text('Lock screen'), findsOneWidget);
