@@ -51,7 +51,10 @@ final class PropertyApp {
   final void Function(PropertyAppState) onState;
 
   RuntimeSession? _session;
-  String? _keyExchange;
+
+  /// The approved capabilities' key exchanges.
+  Map<String, String> _keyExchanges = const {};
+  Object? _optional;
   Timer? _timer;
   bool _active = true;
 
@@ -69,39 +72,61 @@ final class PropertyApp {
     onState(const PropertyFailed());
   }
 
-  /// Null for an app that requires nothing.
-  Future<Map<String, dynamic>?> _check() async {
+  /// Empty for an app that requires nothing.
+  Future<List<dynamic>> _check() async {
     final capabilities = await host.capabilities();
     if (!_active) throw StateError('Closed');
     try {
-      return _session!.send({'op': 'request_access', 'id': id, 'capabilities': capabilities})['access'];
+      return _session!.send({
+        'op': 'request_access',
+        'id': id,
+        'capabilities': capabilities,
+        'optional': _optional,
+      })['access'];
     } catch (_) {
       _fail();
       rethrow;
     }
   }
 
-  Future<Object?> _call(String procedure, Object? payload) async {
+  Future<Object?> _call(String capability, String procedure, Object? payload) async {
     await _check();
     if (!_active) throw StateError('Closed');
-    return host.invoke(_keyExchange!, procedure, payload);
+    return host.invoke(_keyExchanges[capability]!, procedure, payload);
   }
 
   Future<void> _prepare(RuntimeSession Function() open) async {
     onState(const PropertyLoading());
     try {
       _session = open();
-      final access = await _check();
-      _keyExchange = access?['key_exchange'];
-      final providers = access == null ? const [] : await _call(access['describe'], null);
       final bundle = await host.manifest();
       if (!_active) return;
+      _optional = bundle is Map ? bundle['optional'] : null;
+      final access = await _check();
+      _keyExchanges = {for (final a in access) a['capability']: a['key_exchange']};
+      // Capabilities of one provider share its catalog. Required ones come first.
+      final catalogs = {for (final a in access.reversed) a['describe'] as String: a};
+      final providers = Map.fromIterables(
+        catalogs.keys,
+        await Future.wait(
+          catalogs.values.map((a) async {
+            try {
+              return await _call(a['capability'], a['describe'], null);
+            } catch (_) {
+              if (!a['optional']) rethrow;
+              return const [];
+            }
+          }),
+        ),
+      );
+      if (!_active) return;
       final loaded = _session!.send({'op': 'load_bundle', 'id': id, 'bundle': bundle, 'providers': providers});
-      Map<String, Invoke> bind(Map<String, dynamic> targets) =>
-          targets.map((name, target) => MapEntry(name, (payload) => _call(target['route'], payload)));
+      Map<String, Invoke> bind(Map<String, dynamic> targets) => targets.map(
+        (name, target) => MapEntry(name, (payload) => _call(target['capability'], target['route'], payload)),
+      );
       final routes = bind(loaded['routes']);
       final methods = bind(loaded['methods']);
-      if (access == null) return _start(routes, methods);
+      if (loaded['permission'] == null) return _start(routes, methods);
       // Nothing is read or run until the user approves.
       onState(PropertyConsent(loaded['permission'], () => _start(routes, methods)));
     } catch (_) {
@@ -156,7 +181,7 @@ final class PropertyApp {
       refresh();
     }
 
-    if (_keyExchange != null) _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
+    if (_keyExchanges.isNotEmpty) _timer = Timer.periodic(const Duration(seconds: 2), (_) => poll());
     routes.isEmpty ? send({'op': 'render'}) : poll();
   }
 }

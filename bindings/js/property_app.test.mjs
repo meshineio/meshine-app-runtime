@@ -203,3 +203,43 @@ for (const [down, polls] of [[true, 10], [false, 1], [true, 15]]) {
 }
 mock.timers.tick(2000)
 assert.deepEqual(unreachable.state, { status: 'failed' })
+
+// Each capability uses its own provider. An optional one can be missing.
+for (const [lamps, broken] of [[true, false], [false, false], [true, true]]) {
+  const fixture = JSON.parse(read('../../integration/properties/several.json'))
+  fixture.capabilities[3].enabled = lamps
+  const invoked = []
+  let state
+  const close = openPropertyApp({
+    id: fixture.id,
+    open: async () => new Session(),
+    host: {
+      capabilities: async () => fixture.capabilities,
+      manifest: async () => fixture.manifest,
+      async invoke(keyExchange, procedure, payload) {
+        assert(procedure.startsWith(keyExchange.replace('key.exchange', '')))
+        invoked.push(procedure)
+        if (broken && keyExchange.includes('lamps')) throw new Error('Timed out')
+        return fixture.providers[procedure] ?? { epoch: 'a', revision: 1, value: 10 }
+      },
+    },
+    onState(next) { state = next },
+  })
+  await settle()
+  const catalogs = lamps ? Object.keys(fixture.providers) : ['org.example.climate.runtime.describe']
+  assert.deepEqual(invoked.splice(0).sort(), catalogs)
+  state.allow()
+  await settle()
+  assert.equal(state.tree.Column[2].Row.length, lamps && !broken ? 4 : 1)
+  assert.equal(invoked.splice(0).length, lamps && !broken ? 2 : 1)
+  state.send({ op: 'click', id: 'open' })
+  await settle()
+  assert.equal(invoked[0], 'org.example.climate.vent.open.method')
+  close()
+}
+
+// A required provider that can't answer still fails.
+const silent = run()
+silent.offline = true
+await settle()
+assert.deepEqual(silent.state, { status: 'failed' })

@@ -200,6 +200,42 @@ void main() {
     expect(run.calls, hasLength(2));
   });
 
+  test('each capability uses its own provider and an optional one can be missing', () async {
+    for (final (lamps, broken) in [(true, false), (false, false), (true, true)]) {
+      final Map<String, dynamic> fixture = jsonDecode(
+        File('../../integration/properties/several.json').readAsStringSync(),
+      );
+      fixture['capabilities'][3]['enabled'] = lamps;
+      final invoked = <String>[];
+      late PropertyAppState state;
+      final app = PropertyApp(
+        id: fixture['id'],
+        open: () => RuntimeSession(DynamicLibrary.open(Platform.environment['MESHINE_RUNTIME']!)),
+        host: (
+          capabilities: () async => fixture['capabilities'],
+          manifest: () async => fixture['manifest'],
+          invoke: (keyExchange, procedure, payload) async {
+            expect(procedure, startsWith(keyExchange.replaceFirst('key.exchange', '')));
+            invoked.add(procedure);
+            if (broken && keyExchange.contains('lamps')) throw TimeoutException('Timed out');
+            return fixture['providers'][procedure] ?? {'epoch': 'a', 'revision': 1, 'value': 10};
+          },
+        ),
+        onState: (next) => state = next,
+      );
+      await pumpEventQueue();
+      expect(invoked, hasLength(lamps ? 2 : 1));
+      (state as PropertyConsent).allow();
+      await pumpEventQueue();
+      final ready = state as PropertyReady;
+      expect(ready.tree['Column'][2]['Row'], hasLength(lamps && !broken ? 4 : 1));
+      ready.send({'op': 'click', 'id': 'open'});
+      await pumpEventQueue();
+      expect(invoked, contains('org.example.climate.vent.open.method'));
+      app.close();
+    }
+  });
+
   test('an app that requires nothing opens without asking', () async {
     final run = _Run('local');
     run.app;
