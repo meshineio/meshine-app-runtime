@@ -52,6 +52,25 @@ screens: [main.yaml]
 uses: { audio: io.meshine.audio/1 }
 ```
 
+`requires` names the capabilities that must be enabled, such as `audio`. The
+daemon won't enable the app without them. `optional` names those the app can
+do without.
+
+```yaml
+requires: [audio-volume, audio]
+optional: [brightness]
+uses:
+  output: io.meshine.audio/1
+  sound: io.meshine.mute/1
+  display: io.meshine.display/1
+```
+
+If an optional capability is unavailable or doesn't offer a requested
+service when the app opens, services nobody offers are missing. Widgets and computed values that use them are left out, along with
+a widget's children. A separate heading stays, so prefer the control's own
+`label`. A screen whose `body` itself uses a missing service can't open. Once offered, an optional service must keep answering like any
+other. Aliases can contain letters, digits, `_` and `-`.
+
 An app that uses no services sets `uses: {}` and leaves out `requires`. It
 opens without asking for access. See the [widget gallery](../examples/gallery/app.yaml).
 

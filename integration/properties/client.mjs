@@ -14,7 +14,7 @@ try {
     { id: 'controls', enabled: true, manifest: true, requires: ['audio-volume'] },
     { id: 'audio-volume', enabled: true, key_exchange: 'com.deskconn.remotecontrol.key.exchange' },
   ] })
-  const providers = JSON.parse((await lines.next()).value)
+  const providers = { 'com.deskconn.remotecontrol.runtime.describe': JSON.parse((await lines.next()).value) }
   const initial = send({ ...JSON.parse(readFileSync('integration/properties/load.json')), providers })
   const routes = propertyRoutes(initial, async (capability, route, payload) => {
     console.log(JSON.stringify({ capability, route, payload }))

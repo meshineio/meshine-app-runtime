@@ -7,15 +7,18 @@ use std::collections::BTreeMap;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    /// Resolve the app's provider, or confirm that the approved one is unchanged.
+    /// Resolve the app's capabilities, or confirm that the approved ones are unchanged.
     RequestAccess {
         id: String,
         capabilities: serde_json::Value,
+        /// The manifest's `optional` capabilities.
+        optional: Option<Vec<String>>,
     },
     LoadBundle {
         id: String,
         bundle: serde_json::Value,
-        providers: Option<Vec<serde_json::Value>>,
+        /// Each provider's catalog, by the procedure it came from.
+        providers: Option<BTreeMap<String, Vec<serde_json::Value>>>,
         #[serde(default)]
         grants: BTreeMap<String, Grant>,
     },
@@ -78,8 +81,8 @@ use wasm_bindgen::prelude::*;
 pub struct Session {
     runtime: Option<Runtime>,
     properties: crate::property::Properties,
-    /// None until requested. The inner value is None for an app that requires nothing.
-    access: Option<Option<crate::access::Access>>,
+    /// None until requested. Empty for an app that requires nothing.
+    access: Option<Vec<crate::access::Access>>,
     provider_mode: bool,
 }
 
@@ -110,14 +113,23 @@ impl Session {
 
 impl Session {
     fn execute(&mut self, cmd: Command) -> Result<String, String> {
-        if let Command::RequestAccess { id, capabilities } = &cmd {
-            let access = crate::access::Access::resolve(id, capabilities)?;
-            if self.access.as_ref().is_some_and(|a| a != &access) {
+        if let Command::RequestAccess {
+            id,
+            capabilities,
+            optional,
+        } = &cmd
+        {
+            let access = crate::access::Access::resolve(
+                id,
+                capabilities,
+                optional.as_deref().unwrap_or_default(),
+            )?;
+            // A capability that becomes available later waits until the app is opened again.
+            let approved = self.access.get_or_insert_with(|| access.clone());
+            if approved.iter().any(|a| !access.contains(a)) {
                 return Err("The provider changed".into());
             }
-            let response = json!({"access":access}).to_string();
-            self.access = Some(access);
-            return Ok(response);
+            return Ok(json!({"access":approved}).to_string());
         }
         let mut routes = None;
         let cmd = if matches!(cmd, Command::Load { .. } | Command::LoadBundle { .. }) {
@@ -147,7 +159,7 @@ impl Session {
                         routes: models,
                         methods,
                         permission,
-                    } = crate::bundle::load_properties(&id, bundle, providers, access.as_ref())?;
+                    } = crate::bundle::load_properties(&id, bundle, providers, access)?;
                     self.provider_mode = true;
                     for alias in models.as_object().into_iter().flatten().map(|(key, _)| key) {
                         if !alias.contains('.') {

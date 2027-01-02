@@ -45,7 +45,8 @@ export function propertyRoutes(response, invoke) {
 // Run one property app until it fails or the host closes it. Access lasts that long.
 export function openPropertyApp({ id, open, host, onState }) {
   let session
-  let access
+  let access = []
+  let optional
   let timer
   let active = true
 
@@ -64,16 +65,17 @@ export function openPropertyApp({ id, open, host, onState }) {
     const capabilities = await host.capabilities()
     if (!active) throw new Error('Closed')
     try {
-      return sendRuntime(session, { op: 'request_access', id, capabilities }).access
+      return sendRuntime(session, { op: 'request_access', id, capabilities, optional }).access
     } catch (error) {
       fail()
       throw error
     }
   }
-  async function call(procedure, payload) {
+  async function call(capability, procedure, payload) {
     await check()
     if (!active) throw new Error('Closed')
-    return host.invoke(access.key_exchange, procedure, payload)
+    const provider = access.find(a => a.capability === capability)
+    return host.invoke(provider.key_exchange, procedure, payload)
   }
   async function prepare() {
     onState({ status: 'loading' })
@@ -81,15 +83,26 @@ export function openPropertyApp({ id, open, host, onState }) {
       const opened = await open()
       if (!active) return opened.free()
       session = opened
-      access = await check()
-      const providers = access ? await call(access.describe, null) : []
       const bundle = await host.manifest()
       if (!active) return
+      optional = bundle?.optional
+      access = await check()
+      // Capabilities of one provider share its catalog. Required ones come first.
+      const catalogs = new Map([...access].reverse().map(a => [a.describe, a]))
+      const providers = Object.fromEntries(await Promise.all([...catalogs].map(
+        async ([describe, { capability, optional }]) => {
+          try {
+            return [describe, await call(capability, describe, null)]
+          } catch (error) {
+            if (!optional) throw error
+            return [describe, []]
+          }
+        })))
+      if (!active) return
       const loaded = sendRuntime(session, { op: 'load_bundle', id, bundle, providers })
-      const invoke = (_, route, payload) => call(route, payload)
-      const routes = propertyRoutes(loaded, invoke)
-      const methods = propertyRoutes({ routes: loaded.methods }, invoke)
-      if (!access) return start(routes, methods)
+      const routes = propertyRoutes(loaded, call)
+      const methods = propertyRoutes({ routes: loaded.methods }, call)
+      if (!loaded.permission) return start(routes, methods)
       // Nothing is read or run until the user approves.
       onState({ status: 'consent', permission: loaded.permission, allow: () => start(routes, methods) })
     } catch {
@@ -135,7 +148,7 @@ export function openPropertyApp({ id, open, host, onState }) {
       if (!routes.size) return void check().then(() => { waiting = 0 }, () => {})
       refresh()
     }
-    if (access) timer = setInterval(poll, 2000)
+    if (access.length) timer = setInterval(poll, 2000)
     if (routes.size) poll()
     else send({ op: 'render' })
   }

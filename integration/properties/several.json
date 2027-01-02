@@ -1,0 +1,63 @@
+{
+  "id": "greenhouse",
+  "capabilities": [
+    {"id": "greenhouse", "enabled": true, "manifest": true, "requires": ["climate", "vents"]},
+    {"id": "climate", "enabled": true, "key_exchange": "org.example.climate.key.exchange"},
+    {"id": "vents", "enabled": true, "key_exchange": "org.example.climate.key.exchange"},
+    {"id": "lamps", "enabled": true, "key_exchange": "org.other.lamps.key.exchange"}
+  ],
+  "manifest": {
+    "app": {"id": "greenhouse"},
+    "optional": ["lamps"],
+    "uses": {"room": "org.example.climate/1", "vent": "org.example.vent/1", "lamp": "org.other.lamp/1"},
+    "entry_screen": "main",
+    "screens": {
+      "main": {
+        "id": "main",
+        "computed": {"lit": "lamp.level >= 1", "dark": "not lit"},
+        "components": {"note": {"props": {"on": "boolean"}, "body": {"type": "text", "text": "Lit: {{ on }}"}}},
+        "body": {
+          "type": "column",
+          "children": [
+            {"type": "slider", "model": "room.target", "min": 10, "max": 30},
+            {"type": "button", "id": "open", "text": "Open", "on": {"click": "vent.open()"}},
+            {"type": "row", "children": [
+              {"type": "text", "text": "The lamp.level is hidden"},
+              {"type": "slider", "model": "lamp.level", "min": 0, "max": 10},
+              {"type": "text", "text": "Level {{ lamp.level }}"},
+              {"type": "text", "if": "dark", "text": "Dark"},
+              {"type": "component", "id": "note", "name": "note", "bind": {"on": "lit"}}
+            ]}
+          ]
+        }
+      }
+    }
+  },
+  "providers": {
+    "org.example.climate.runtime.describe": [
+      {
+        "capability": "climate",
+        "service": {
+          "id": "org.example.climate/1",
+          "properties": {"target": {"type": "integer", "writable": true, "min": 10, "max": 30}}
+        },
+        "routes": {"target": "org.example.climate.target.property"}
+      },
+      {
+        "capability": "vents",
+        "service": {"id": "org.example.vent/1", "methods": {"open": {}}},
+        "methods": {"open": "org.example.climate.vent.open.method"}
+      }
+    ],
+    "org.other.lamps.runtime.describe": [
+      {
+        "capability": "lamps",
+        "service": {
+          "id": "org.other.lamp/1",
+          "properties": {"level": {"type": "integer", "writable": true, "min": 0, "max": 10}}
+        },
+        "routes": {"level": "org.other.lamps.level.property"}
+      }
+    ]
+  }
+}

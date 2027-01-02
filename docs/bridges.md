@@ -43,6 +43,7 @@ try {
 ## Vue
 
 Pass the response tree to `<RuntimeTree :tree="tree" @command="send" />`.
+Controls use Bootstrap 5 class names, so load Bootstrap or style those classes.
 The parent owns the session and passes emitted commands to `sendRuntime`. Replace the tree on success and handle the returned effects.
 Run `npm run test:runtime` in `renderers/vue/` for the WebAssembly trace and Vue
 integration tests. The existing manifest renderer remains available.
@@ -106,11 +107,12 @@ verify the initial read, a successful edit and a competing external change.
 
 ## Discover slider routes
 
-An authenticated host can pass an approved property catalog as
-`providers` alongside `bundle` in `load_bundle`. First send the device's
-capability list as `{"op":"request_access","id":"...","capabilities":[...]}`.
-The response names the required capability, its key exchange and its
-catalog procedure. Use this instead of
+An authenticated host can pass approved catalogs as `providers` alongside
+`bundle` in `load_bundle`, as an object keyed by the catalog procedure. First send the device's
+capability list as `{"op":"request_access","id":"...","capabilities":[...],"optional":[...]}`,
+with the manifest's `optional` list.
+The response's `access` lists each available capability with its key exchange
+and catalog procedure. Use this instead of
 explicit grants for a screen composed of writable integer controls.
 The provider supplies the service ID and schema, its capability ID and
 opaque property routes. The manifest supplies aliases and versioned IDs
@@ -118,8 +120,8 @@ in `uses`. An alias can differ from the provider name.
 
 A provider with the key exchange `org.example.climate.key.exchange` serves
 its encrypted catalog at `org.example.climate.runtime.describe`. The
-runtime uses only the entry for the approved capability, and only routes
-in that namespace ending in `.property` or `.snapshot`. The manifest's own key exchange
+runtime uses only the entries for approved capabilities of that provider, and only routes
+in that namespace ending in `.property`, `.snapshot` or `.method`. The manifest's own key exchange
 is ignored. An enabled capability alone does not establish authorization,
 so ask the user first. Never copy providers from YAML.
 
@@ -127,8 +129,9 @@ The load response includes routes for the writable properties the screen
 binds or displays. Pass that response
 and an authorized transport callback to `propertyRoutes` in JS or Dart.
 The callback receives the capability, route and payload. Before sending, get a
-fresh capability list and repeat `request_access`. It fails if the app or
-capability was disabled or its provider changed. Poll each model in the returned map. Until its first
+fresh capability list and repeat `request_access`. It fails if the app or an approved
+capability was disabled or its provider changed. An optional capability that
+becomes available later waits until the app is opened again. Poll each model in the returned map. Until its first
 sample arrives, the model is stale and uses a placeholder within its
 declared range. Hide placeholder readings in the host until ready.
 
@@ -196,7 +199,8 @@ without an answer. Until it finishes, its button is disabled. A failure
 shows below the button until the next click.
 
 The load response's `permission` says what to ask the user, such as "read
-climate and run its actions". It is null for an app that requires nothing.
+climate and run its actions". It covers every capability the screen uses and
+is null if there are none.
 
 ## Property apps
 

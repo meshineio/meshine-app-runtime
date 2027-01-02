@@ -21,7 +21,7 @@ Future<void> main() async {
         {'id': 'audio-volume', 'enabled': true, 'key_exchange': 'com.deskconn.remotecontrol.key.exchange'},
       ],
     });
-    load['providers'] = jsonDecode(stdin.readLineSync()!);
+    load['providers'] = {'com.deskconn.remotecontrol.runtime.describe': jsonDecode(stdin.readLineSync()!)};
     final routes = propertyRoutes(session.send(load), (capability, route, payload) async {
       stdout.writeln(jsonEncode({'capability': capability, 'route': route, 'payload': payload}));
       return jsonDecode(stdin.readLineSync()!);

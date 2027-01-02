@@ -154,7 +154,8 @@ fn only_approved_providers_supply_routes() {
         serde_json::from_str(include_str!("../../integration/properties/load.json")).unwrap();
     let provider = json!({"capability":"sound","service":{"id":"io.meshine.audio/1","properties":{"volume":{"type":"integer","min":0,"max":100,"writable":true}}},"routes":{"volume":"org.example.sound.volume.property"}});
     let future = json!({"capability":"lights","service":{"id":"lights/9"},"stream":true});
-    load["providers"] = json!([provider]);
+    let catalog = |entries: Value| json!({"org.example.sound.runtime.describe":entries});
+    load["providers"] = catalog(json!([provider]));
     assert_eq!(send(&mut s, load.clone())["error"], "Request access first");
     let access = json!({"op":"request_access","id":"controls","capabilities":[
         {"id":"controls","enabled":true,"manifest":true,"requires":["sound"],"key_exchange":"com.untrusted.key.exchange"},
@@ -162,8 +163,8 @@ fn only_approved_providers_supply_routes() {
     ]});
     assert_eq!(
         send(&mut s, access.clone()),
-        json!({"access":{"capability":"sound","key_exchange":"org.example.sound.key.exchange",
-            "describe":"org.example.sound.runtime.describe"}})
+        json!({"access":[{"capability":"sound","key_exchange":"org.example.sound.key.exchange",
+            "describe":"org.example.sound.runtime.describe","optional":false}]})
     );
     load["bundle"]["providers"] = json!([provider]);
     load["bundle"]["routes"] = json!({"output.volume":"untrusted"});
@@ -177,10 +178,10 @@ fn only_approved_providers_supply_routes() {
         json!([outside]),
         json!([provider, provider]),
     ] {
-        load["providers"] = providers;
+        load["providers"] = catalog(providers);
         assert!(send(&mut s, load.clone())["error"].is_string());
     }
-    load["providers"] = json!([future, provider]);
+    load["providers"] = catalog(json!([future, provider]));
     let response = send(&mut s, load);
     assert_eq!(
         response["routes"],
@@ -204,7 +205,7 @@ fn only_approved_providers_supply_routes() {
     }
 
     // Every later check must resolve to the same provider.
-    assert!(send(&mut s, access.clone())["access"].is_object());
+    assert!(send(&mut s, access.clone())["access"].is_array());
     for (index, field, value) in [
         (0, "enabled", json!(false)),
         (0, "requires", json!(["sound", "files"])),
@@ -233,10 +234,10 @@ fn an_app_that_requires_nothing_needs_no_provider() {
             &mut s,
             json!({"op":"request_access","id":fixture["id"],"capabilities":capabilities}),
         );
-        assert_eq!(access, json!({"access":null}));
+        assert_eq!(access, json!({"access":[]}));
         send(
             &mut s,
-            json!({"op":"load_bundle","id":fixture["id"],"bundle":bundle,"providers":[]}),
+            json!({"op":"load_bundle","id":fixture["id"],"bundle":bundle,"providers":{}}),
         )
     };
     for requires in [Value::Null, json!([])] {
@@ -257,7 +258,7 @@ fn read_only_services_poll_one_snapshot() {
         &mut s,
         json!({"op":"request_access","id":fixture["id"],"capabilities":fixture["capabilities"]}),
     );
-    let load = |provider: Value| json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[provider]});
+    let load = |provider: Value| json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":{"org.example.climate.runtime.describe":[provider]}});
     let provider = &fixture["catalog"][0];
     let mut outside = provider.clone();
     outside["snapshot"] = json!("org.other.status.snapshot");
@@ -316,7 +317,7 @@ fn climate(body: Value, provider: Value) -> (Session, Value) {
     );
     let loaded = send(
         &mut s,
-        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[entry]}),
+        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":{"org.example.climate.runtime.describe":[entry]}}),
     );
     (s, loaded)
 }
@@ -385,7 +386,7 @@ fn methods_reach_only_routes_the_screen_calls() {
         );
         let loaded = send(
             &mut s,
-            json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":[provider]}),
+            json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":{"org.example.climate.runtime.describe":[provider]}}),
         );
         (s, loaded)
     };
@@ -453,7 +454,7 @@ fn open_vent(body: Value, change: impl Fn(&mut Value)) -> (Session, Value) {
     );
     let loaded = send(
         &mut s,
-        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":fixture["catalog"]}),
+        json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":{"org.example.climate.runtime.describe":fixture["catalog"]}}),
     );
     (s, loaded)
 }
@@ -503,4 +504,128 @@ fn a_finished_action_outdates_earlier_reads_and_hidden_failures() {
     let again = send(&mut s, read(&later, false));
     assert_eq!(again["tree"]["Column"][0]["Button"]["text"], "Open");
     assert_eq!(again["tree"]["Column"][0]["Button"].get("status"), None);
+}
+
+#[test]
+fn an_app_combines_capabilities_and_goes_without_optional_ones() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../integration/properties/several.json")).unwrap();
+    let access = |capabilities: &Value| json!({"op":"request_access","id":fixture["id"],"capabilities":capabilities,"optional":fixture["manifest"]["optional"]});
+    let open = |change: &dyn Fn(&mut Value)| {
+        let mut fixture = fixture.clone();
+        change(&mut fixture);
+        let mut s = Session::new();
+        let granted = send(&mut s, access(&fixture["capabilities"]));
+        let loaded = send(
+            &mut s,
+            json!({"op":"load_bundle","id":fixture["id"],"bundle":fixture["manifest"],"providers":fixture["providers"]}),
+        );
+        (s, granted["access"].as_array().unwrap().len(), loaded)
+    };
+    let (mut s, granted, loaded) = open(&|_| ());
+    assert_eq!(granted, 3);
+    assert_eq!(
+        loaded["permission"],
+        "read and change climate, run vents actions, and read and change lamps"
+    );
+    assert_eq!(loaded["routes"]["lamp.level"]["capability"], "lamps");
+    assert_eq!(
+        loaded["tree"]["Column"][2]["Row"].as_array().unwrap().len(),
+        5
+    );
+    // Losing an approved capability ends access, even an optional one.
+    let mut without = fixture["capabilities"].clone();
+    without[3]["enabled"] = json!(false);
+    assert_eq!(
+        send(&mut s, access(&without))["error"],
+        "The provider changed"
+    );
+
+    let (mut s, granted, loaded) = open(&|f| f["capabilities"] = without.clone());
+    assert_eq!(granted, 2);
+    assert_eq!(
+        loaded["permission"],
+        "read and change climate, and run vents actions"
+    );
+    assert_eq!(loaded["routes"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        loaded["tree"]["Column"][2],
+        json!({"Row":[{"Text":"The lamp.level is hidden"}]})
+    );
+    // One that becomes available later isn't approved.
+    let again = send(&mut s, access(&fixture["capabilities"]));
+    assert_eq!(again["access"].as_array().unwrap().len(), 2);
+
+    let (_, _, loaded) = open(&|f| {
+        f["capabilities"] = without.clone();
+        f["manifest"]["screens"]["main"] = json!({"id":"main","body":{"type":"column","children":[
+            {"type":"slider","model":"lamp.level","min":0,"max":10},
+            {"type":"button","id":"open","text":"Open","on":{"click":"vent.open()"}}]}});
+    });
+    assert_eq!(loaded["tree"]["Column"].as_array().unwrap().len(), 1);
+
+    let lamps = "org.other.lamps.runtime.describe";
+    let climate = "org.example.climate.runtime.describe";
+    let refused: [&dyn Fn(&mut Value); 6] = [
+        // A missing service is an error when every optional capability offers one.
+        &|f| f["providers"][climate][1] = json!(null),
+        // A provider can't describe another's capability.
+        &|f| {
+            let entry = f["providers"][lamps][0].take();
+            f["providers"][lamps] = json!([]);
+            f["providers"][climate].as_array_mut().unwrap().push(entry);
+            f["manifest"]["optional"] = json!([]);
+        },
+        &|f| f["providers"][climate][0]["stream"] = json!(true),
+        &|f| f["manifest"]["uses"] = json!({"desk lamp":"org.other.lamp/1"}),
+        &|f| {
+            f["providers"][lamps][0]["routes"]["level"] =
+                json!("org.example.climate.level.property")
+        },
+        &|f| {
+            f["capabilities"] = without.clone();
+            f["manifest"]["screens"]["main"]["body"] =
+                json!({"type":"text","text":"{{ lamp.level }}"});
+        },
+    ];
+    for change in refused {
+        assert!(open(change).2["error"].is_string());
+    }
+
+    // A broken optional capability is the same as a missing one.
+    let tolerated: [&dyn Fn(&mut Value); 4] = [
+        &|f| f["providers"][lamps] = json!([]),
+        &|f| f["providers"][lamps][0]["stream"] = json!(true),
+        &|f| f["capabilities"][3]["key_exchange"] = json!(null),
+        &|f| f["capabilities"][3] = json!({"id":"other","enabled":true}),
+    ];
+    for change in tolerated {
+        let loaded = open(change).2;
+        assert_eq!(
+            loaded["tree"]["Column"][2]["Row"].as_array().unwrap().len(),
+            1
+        );
+    }
+    // Entries the app doesn't use can't break it.
+    let (_, _, loaded) = open(&|f| {
+        let unused =
+            json!({"capability":"lamps","service":{"id":"org.other.scene/9"},"stream":true});
+        let entries = f["providers"][lamps].as_array_mut().unwrap();
+        entries.extend([unused.clone(), unused]);
+    });
+    assert_eq!(
+        loaded["tree"]["Column"][2]["Row"].as_array().unwrap().len(),
+        5
+    );
+    // The rest of the screen shows even if it uses no service.
+    let (_, _, loaded) = open(&|f| {
+        f["capabilities"] = without.clone();
+        f["manifest"]["screens"]["main"] = json!({"id":"main","body":{"type":"column","children":[
+            {"type":"text","text":"Lamps"},{"type":"slider","model":"lamp.level","min":0,"max":10}]}});
+    });
+    assert_eq!(loaded["tree"], json!({"Column":[{"Text":"Lamps"}]}));
+    assert_eq!(loaded["permission"], Value::Null);
+    // A blank key is the same as no key.
+    let (_, _, loaded) = open(&|f| f["manifest"]["optional"] = Value::Null);
+    assert!(loaded["tree"].is_object());
 }
