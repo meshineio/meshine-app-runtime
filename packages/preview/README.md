@@ -5,9 +5,14 @@ the right with the same renderer the mobile app uses. A fake desktop answers the
 calls, so no desktop or phone is needed.
 
 ```
+(cd runtime && cargo build --locked)
 cd packages/preview
 flutter run -d linux
 ```
+
+It opens the widget gallery, which shows every widget of the Rust runtime with its YAML. Apps with
+`uses` in their `app.yaml` run in the Rust runtime, and other apps use blocks. The preview can't
+simulate services yet, so an app that uses one shows an error.
 
 - **App and screen**: any folder in `examples/` with an `app.yaml`.
 - **Live reload**: save any file in `examples/` and the phone reloads. A broken file shows
@@ -17,7 +22,7 @@ flutter run -d linux
 - **YAML** and **Calls**: the files the app is made of, and each procedure call with the fake
   desktop's answer.
 
-The fake desktop knows Remote Control's procedures (lock, brightness, mute, media) and keeps
+For apps that use blocks, the fake desktop knows Remote Control's procedures (lock, brightness, mute, media) and keeps
 their state, so a tap shows on the next read. Any other procedure answers null.
 
 Renderer changes in `renderers/flutter` show with Flutter's hot reload (`r`). Block

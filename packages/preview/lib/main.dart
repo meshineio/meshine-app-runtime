@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:app_engine/app_engine.dart';
+import 'package:app_engine/runtime_tree.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:meshine_runtime/runtime_session.dart';
 import 'package:path/path.dart' as p;
 
 import 'src/fake_desktop.dart';
@@ -55,6 +58,10 @@ class _PreviewPageState extends State<PreviewPage> {
   String? _error;
   Map<String, bool> _capabilities = {};
 
+  /// The shown screen in the Rust runtime, for an app with `uses`. Other apps use blocks.
+  RuntimeSession? _session;
+  Map<String, dynamic>? _tree;
+
   /// Bumped on every reload, so the phone starts the screen afresh with the new files.
   int _generation = 0;
   DateTime? _reloadedAt;
@@ -63,7 +70,7 @@ class _PreviewPageState extends State<PreviewPage> {
   void initState() {
     super.initState();
     _apps = widget.workspace.apps();
-    _appName = _apps.contains('examples/remote-control') ? 'examples/remote-control' : _apps.firstOrNull;
+    _appName = _apps.contains('examples/gallery') ? 'examples/gallery' : _apps.firstOrNull;
     _load();
     _watcher = widget.workspace.changes().listen((_) => _reload());
   }
@@ -71,6 +78,7 @@ class _PreviewPageState extends State<PreviewPage> {
   @override
   void dispose() {
     _watcher?.cancel();
+    _session?.dispose();
     _desktop.dispose();
     super.dispose();
   }
@@ -100,21 +108,76 @@ class _PreviewPageState extends State<PreviewPage> {
       if (_error == null && _loaded != null && mapEquals(_loaded!.files, loaded.files)) return;
       final app = ManifestApp(loaded.data);
       final used = capabilitiesUsed(loaded.data);
+      final screenId = app.screen(_screenId ?? '') == null ? app.data['entry_screen']?.toString() : _screenId;
+      _openRuntime(loaded.data, screenId);
       setState(() {
         _loaded = loaded;
         _app = app;
         _error = null;
         _capabilities = {for (final c in used) c: _capabilities[c] ?? true};
-        if (app.screen(_screenId ?? '') == null) _screenId = app.data['entry_screen']?.toString();
+        _screenId = screenId;
         _generation++;
         _reloadedAt = DateTime.now();
       });
       debugPrint('Loaded $name');
     } catch (e) {
       // Any mistake in the files shows above the phone, never as a crash.
-      final message = e is FormatException ? e.message : e.toString();
+      final message = switch (e) {
+        FormatException() => e.message,
+        StateError() => e.message,
+        _ => e.toString(),
+      };
       setState(() => _error = message);
       debugPrint('$name: $message');
+    }
+  }
+
+  /// Opens the screen in the Rust runtime when the app has `uses`, as web and mobile do. Throws
+  /// and keeps the last screen when the runtime rejects it.
+  void _openRuntime(Map<String, dynamic> data, String? screenId) {
+    RuntimeSession? session;
+    Map<String, dynamic>? tree;
+    if (data['uses'] case final Map uses) {
+      if (uses.isNotEmpty) throw const FormatException("The preview can't simulate services yet.");
+      final library = File(
+        Platform.environment['MESHINE_RUNTIME'] ??
+            p.join(widget.workspace.root, 'runtime/target/debug/libmeshine_runtime.so'),
+      );
+      if (!library.existsSync()) throw const FormatException('Run cargo build in runtime/ first.');
+      session = RuntimeSession(DynamicLibrary.open(library.path));
+      try {
+        final bundle = {...data, 'entry_screen': screenId};
+        tree = session.send({'op': 'load_bundle', 'id': data['app']['id'], 'bundle': bundle})['tree'];
+      } catch (_) {
+        session.dispose();
+        rethrow;
+      }
+    }
+    _session?.dispose();
+    _session = session;
+    _tree = tree;
+  }
+
+  void _send(Map<String, dynamic> command) {
+    try {
+      final tree = _session!.send(command)['tree'] as Map<String, dynamic>;
+      setState(() => _tree = tree);
+    } on StateError catch (e) {
+      setState(() => _error = e.message);
+    }
+  }
+
+  void _chooseScreen(String? id) {
+    // Kept when the runtime rejects the screen, so a reload opens it once it is fixed.
+    _screenId = id;
+    try {
+      _openRuntime(_app!.data, id);
+      setState(() {
+        _error = null;
+        _generation++;
+      });
+    } on StateError catch (e) {
+      setState(() => _error = e.message);
     }
   }
 
@@ -124,6 +187,9 @@ class _PreviewPageState extends State<PreviewPage> {
     _screenId = null;
     _loaded = null;
     _app = null;
+    _session?.dispose();
+    _session = null;
+    _tree = null;
     _capabilities = {};
     _desktop.clearCalls();
     _load();
@@ -193,10 +259,7 @@ class _PreviewPageState extends State<PreviewPage> {
                     initialValue: screens.contains(_screenId) ? _screenId : null,
                     decoration: const InputDecoration(labelText: 'Screen', border: OutlineInputBorder()),
                     items: [for (final s in screens) DropdownMenuItem(value: s, child: Text(s))],
-                    onChanged: (id) => setState(() {
-                      _screenId = id;
-                      _generation++;
-                    }),
+                    onChanged: _chooseScreen,
                   ),
                 ),
               ],
@@ -354,6 +417,12 @@ class _PreviewPageState extends State<PreviewPage> {
                 appBar: AppBar(title: Text(app?.name ?? '')),
                 body: app == null || screen == null || appDirectory == null
                     ? const Center(child: Text('No screen to show'))
+                    : _tree != null
+                    ? SingleChildScrollView(
+                        key: ValueKey('$_appName/$_screenId/$_generation'),
+                        padding: const EdgeInsets.all(16),
+                        child: RuntimeTree(tree: _tree!, onCommand: _send),
+                      )
                     : ManifestScreenView(
                         key: ValueKey('$_appName/$_screenId/$_generation'),
                         app: app,

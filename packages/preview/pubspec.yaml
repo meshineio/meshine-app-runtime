@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   app_engine:
     path: ../../renderers/flutter
+  meshine_runtime:
+    path: ../../bindings/dart
   path: ^1.9.0
   yaml: ^3.1.0
 
