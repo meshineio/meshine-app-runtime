@@ -1,0 +1,114 @@
+id: home
+title: Widget Gallery
+
+state:
+  name: world
+  first: First
+  second: Second
+  count: 0
+  level: 40
+  enabled: true
+  mode: balanced
+  fruits:
+    - { id: apple, name: Apple }
+    - { id: pear, name: Pear }
+
+computed:
+  full: count >= 5
+
+components:
+  Counter:
+    props: { title: string }
+    state: { taps: 0 }
+    body:
+      type: button
+      id: tap
+      text: "{{ title }}: {{ taps }}"
+      on: { click: taps += 1 }
+
+body:
+  type: column
+  children:
+    # Text shows values between double braces.
+    - type: text
+      text: "Hello, {{ name }}!"
+
+    # A button runs an action. Bind disabled to a condition to turn it off.
+    - type: button
+      id: add
+      text: "Add one ({{ count }} of 5)"
+      icon: add
+      bind: { disabled: full }
+      on: { click: count += 1 }
+
+    # Any widget can appear only when a condition holds.
+    - type: text
+      if: full
+      text: That is the limit.
+
+    # Confirm asks a question before the action runs.
+    - type: button
+      id: several
+      text: Add three
+      confirm: Add three to the count?
+      bind: { disabled: full }
+      on: { click: count += 3 }
+
+    # A slider edits a whole number. Progress shows one as a percentage.
+    - type: slider
+      model: level
+      label: "Level: {{ level }}"
+      min: 0
+      max: 100
+      step: 5
+    - type: progress
+      bind: { value: level }
+
+    # A switch edits true or false.
+    - type: switch
+      model: enabled
+      label: Enabled
+
+    # A select edits a value from a list of options.
+    - type: select
+      model: mode
+      label: Mode
+      options:
+        - { label: Power saver, value: saver }
+        - { label: Balanced, value: balanced }
+        - { label: Performance, value: performance }
+
+    # A row places widgets side by side and wraps when it runs out of space.
+    - type: row
+      children:
+        # Icons use the names in icons/names.txt.
+        - type: icon
+          name: music_note
+        - type: text
+          text: Icon and text in a row
+
+    # A grid has equally wide columns. This one repeats a widget for each fruit.
+    - type: grid
+      columns: 2
+      children:
+        - type: text
+          for: fruit in fruits
+          key: fruit.id
+          text: "{{ fruit.name }}"
+
+    # An image must be embedded as a PNG, JPEG, GIF or WebP data URL.
+    - type: image
+      alt: Blue and yellow squares
+      src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAU0lEQVR42u3WsQ0AIAgEQDrHcgaHdQAn0wWwNBZcQknCVc/HXi2dPmY6r/cDCAioHOjX4ds+EBBQPZCkBgIC0oe8DiAgfUhSAwEB6UNeBxBQadABYLG2xCA6MpAAAAAASUVORK5CYII="
+
+    # A component is reusable, and each copy keeps its own state.
+    - type: row
+      children:
+        - type: component
+          id: first
+          name: Counter
+          bind: { title: first }
+        - type: component
+          id: second
+          name: Counter
+          bind: { title: second }

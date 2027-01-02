@@ -9,6 +9,8 @@ fn tree(count: i64, disabled: bool) -> Node {
         Node::Button {
             id: "next".into(),
             text: "Next".into(),
+            icon: None,
+            confirm: None,
             disabled,
         },
     ])

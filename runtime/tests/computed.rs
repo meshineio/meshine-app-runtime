@@ -11,6 +11,8 @@ fn tree(count: i64, limit: i64) -> Node {
     rows.push(Node::Button {
         id: "add".into(),
         text: "Add".into(),
+        icon: None,
+        confirm: None,
         disabled: count >= limit,
     });
     Node::Column(rows)

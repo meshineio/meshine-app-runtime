@@ -1,4 +1,12 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+
+import 'src/icons.dart';
+
+const _gap = 12.0;
 
 /// Displays a resolved Rust tree. The host owns the session and applies effects.
 class RuntimeTree extends StatelessWidget {
@@ -15,8 +23,34 @@ class RuntimeTree extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
+          spacing: _gap,
           children: [for (final child in data as List) _draw(child as Map<String, dynamic>)],
         );
+      case 'Row':
+        return Wrap(
+          spacing: _gap,
+          runSpacing: _gap,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [for (final child in data as List) _draw(child as Map<String, dynamic>)],
+        );
+      case 'Grid':
+        final columns = data['columns'] as int;
+        final children = [for (final child in data['children'] as List) _draw(child as Map<String, dynamic>)];
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            // The gaps alone can be wider than a nested grid.
+            final width = max(0.0, ((constraints.maxWidth - _gap * (columns - 1)) / columns).floorToDouble());
+            return Wrap(
+              spacing: _gap,
+              runSpacing: _gap,
+              children: [for (final child in children) SizedBox(key: child.key, width: width, child: child)],
+            );
+          },
+        );
+      case 'Icon':
+        return Icon(manifestIcons[data]);
+      case 'Image':
+        return _RuntimeImage(src: data['src'] as String, alt: data['alt'] as String);
       case 'Component':
         return KeyedSubtree(key: ValueKey('component:${data["id"]}'), child: _draw(data['child']));
       case 'Keyed':
@@ -24,25 +58,63 @@ class RuntimeTree extends StatelessWidget {
       case 'Text':
         return Text(data as String);
       case 'Button':
-        return ElevatedButton(
+        return _RuntimeButton(
           key: ValueKey('button:${data["id"]}'),
-          onPressed: data['disabled'] as bool ? null : () => onCommand({'op': 'click', 'id': data['id']}),
-          child: Text(data['text'] as String),
+          data: data,
+          onActivate: () => onCommand({'op': 'click', 'id': data['id']}),
+        );
+      case 'Switch':
+        final value = data['value'] as bool;
+        void change(bool value) => onCommand({'op': 'edit', 'model': data['model'], 'value': value});
+        // Unlike a list tile, this fits a narrow grid cell.
+        return MergeSemantics(
+          key: ValueKey('switch:${data["id"]}'),
+          child: InkWell(
+            canRequestFocus: false,
+            onTap: () => change(!value),
+            child: Wrap(
+              spacing: _gap,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Switch(value: value, onChanged: change),
+                Text(data['label'] as String),
+              ],
+            ),
+          ),
+        );
+      case 'Select':
+        final options = data['options'] as List;
+        return DropdownButtonFormField<int>(
+          key: ValueKey('select:${data["id"]}'),
+          isExpanded: true,
+          initialValue: data['selected'] as int?,
+          decoration: InputDecoration(labelText: data['label'] as String, border: const OutlineInputBorder()),
+          items: [
+            for (final (i, option) in options.indexed)
+              DropdownMenuItem(value: i, child: Text(option['label'] as String)),
+          ],
+          onChanged: (i) => onCommand({'op': 'edit', 'model': data['model'], 'value': options[i!]['value']}),
         );
       case 'Progress':
         return LinearProgressIndicator(value: ((data['value'] as int) / 100).clamp(0.0, 1.0));
       case 'Slider':
         final status = data['status'];
+        final label = data['label'] as String?;
+        final min = data['min'] as int;
+        final max = data['max'] as int;
+        final step = data['step'] as int? ?? 1;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           key: ValueKey('slider:${data["id"]}'),
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (label != null) Text(label),
             Slider(
-              value: (data['value'] as int).clamp(data['min'] as int, data['max'] as int).toDouble(),
+              value: (data['value'] as int).clamp(min, max).toDouble(),
               semanticFormatterCallback: (_) => data['value'].toString(),
-              min: (data['min'] as int).toDouble(),
-              max: (data['max'] as int).toDouble(),
+              min: min.toDouble(),
+              max: max.toDouble(),
+              divisions: step == 1 ? null : (max - min) ~/ step,
               onChanged: status == 'Stale'
                   ? null
                   : (value) => onCommand({'op': 'edit', 'model': data['model'], 'value': value.round()}),
@@ -59,4 +131,95 @@ class RuntimeTree extends StatelessWidget {
   @override
   // Sliders need an ink surface from this Material library, whichever one the host uses.
   Widget build(BuildContext context) => Material(type: MaterialType.transparency, child: _draw(tree));
+}
+
+/// Sends the click, after asking when the button has a question.
+class _RuntimeButton extends StatefulWidget {
+  const _RuntimeButton({super.key, required this.data, required this.onActivate});
+
+  final Map<String, dynamic> data;
+  final VoidCallback onActivate;
+
+  @override
+  State<_RuntimeButton> createState() => _RuntimeButtonState();
+}
+
+class _RuntimeButtonState extends State<_RuntimeButton> {
+  Future<void> _press() async {
+    final question = widget.data['confirm'] as String?;
+    if (question != null) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: Text(question),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: Text(widget.data['text'] as String)),
+          ],
+        ),
+      );
+      // The button can be removed, disabled or ask something else while the question is open.
+      if (confirmed != true || !mounted || widget.data['disabled'] as bool || widget.data['confirm'] != question) {
+        return;
+      }
+    }
+    widget.onActivate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = manifestIcons[widget.data['icon']];
+    return ElevatedButton.icon(
+      onPressed: widget.data['disabled'] as bool ? null : _press,
+      icon: icon == null ? null : Icon(icon),
+      label: Text(widget.data['text'] as String),
+    );
+  }
+}
+
+/// Keeps the decoded bytes, so a new tree doesn't restart an animation.
+class _RuntimeImage extends StatefulWidget {
+  const _RuntimeImage({required this.src, required this.alt});
+
+  final String src;
+  final String alt;
+
+  @override
+  State<_RuntimeImage> createState() => _RuntimeImageState();
+}
+
+class _RuntimeImageState extends State<_RuntimeImage> {
+  Uint8List? _bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _decode();
+  }
+
+  @override
+  void didUpdateWidget(_RuntimeImage old) {
+    super.didUpdateWidget(old);
+    if (widget.src != old.src) _decode();
+  }
+
+  void _decode() {
+    try {
+      _bytes = widget.src.isEmpty ? null : base64Decode(widget.src.substring(widget.src.indexOf(',') + 1));
+    } on FormatException {
+      _bytes = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes;
+    if (bytes == null) return Text(widget.alt);
+    return Image.memory(
+      bytes,
+      semanticLabel: widget.alt,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => Text(widget.alt),
+    );
+  }
 }

@@ -10,7 +10,7 @@ export BUNDLES
 trap 'rm -rf "$BUNDLES"' EXIT
 node -e 'const [dest,src]=process.argv.slice(1);require("node:fs").writeFileSync(process.env.BUNDLES+"/overlay.json",JSON.stringify({Replace:{[dest]:src}}))' \
   "$daemon/internal/userd/runtime_bundle_test.go" "$root/integration/manifest_test.go"
-(cd "$daemon" && go test -count=1 -overlay="$BUNDLES/overlay.json" ./internal/userd -run '^TestRuntimeBundles$')
+(cd "$daemon" && go test -count=1 -overlay="$BUNDLES/overlay.json" ./internal/userd -run '^TestRuntime(Bundles|Gallery)$')
 (cd bindings/js && npm test)
 (cd renderers/vue && node integration/meshine.mjs && npm exec --offline -- vitest run integration/runtime.spec.ts)
 (cd runtime && cargo build --locked)

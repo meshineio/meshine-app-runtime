@@ -23,6 +23,9 @@ layout:
 
 See [`examples/`](examples) for complete apps, and [`blocks/`](blocks) for each block and its fields.
 
+Apps for the newer Rust runtime use widgets instead of blocks. The [widget gallery](examples/gallery/screens/home.yaml)
+shows every one, with YAML to copy.
+
 ## Layout
 
 - `runtime/` contains the Rust crate and its native and WebAssembly entry points.

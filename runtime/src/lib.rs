@@ -6,6 +6,7 @@ mod component;
 mod model;
 mod property;
 pub mod service;
+mod widget;
 use model::Binding;
 pub use model::{Status, Write};
 use serde::Deserialize;
@@ -23,6 +24,12 @@ pub enum Value {
     String(String),
     List(Vec<Value>),
     Object(BTreeMap<String, Value>),
+}
+
+impl From<i64> for Value {
+    fn from(n: i64) -> Self {
+        Self::Integer(n)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -95,12 +102,30 @@ enum Kind {
     Column {
         children: Vec<Widget>,
     },
+    Row {
+        children: Vec<Widget>,
+    },
+    /// Equally wide columns, filled row by row.
+    Grid {
+        columns: usize,
+        children: Vec<Widget>,
+    },
     Text {
         text: String,
+    },
+    Icon {
+        name: String,
+    },
+    Image {
+        src: String,
+        alt: String,
     },
     Button {
         id: String,
         text: String,
+        icon: Option<String>,
+        /// A question to answer before the click is sent.
+        confirm: Option<String>,
         #[serde(default)]
         bind: ButtonBindings,
         on: Events,
@@ -109,8 +134,23 @@ enum Kind {
         #[serde(skip)]
         id: usize,
         model: String,
+        label: Option<String>,
         min: i64,
         max: i64,
+        step: Option<i64>,
+    },
+    Switch {
+        #[serde(skip)]
+        id: usize,
+        model: String,
+        label: String,
+    },
+    Select {
+        #[serde(skip)]
+        id: usize,
+        model: String,
+        label: String,
+        options: Vec<Choice>,
     },
     Progress {
         bind: ProgressBindings,
@@ -123,9 +163,21 @@ struct Events {
     click: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub label: String,
+    pub value: Value,
+}
+
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub enum Node {
     Column(Vec<Node>),
+    Row(Vec<Node>),
+    Grid {
+        columns: usize,
+        children: Vec<Node>,
+    },
     Keyed {
         key: String,
         child: Box<Node>,
@@ -135,18 +187,44 @@ pub enum Node {
         child: Box<Node>,
     },
     Text(String),
+    Icon(String),
+    Image {
+        /// A data URL, or empty when there is no valid image to show.
+        src: String,
+        alt: String,
+    },
     Button {
         id: String,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        confirm: Option<String>,
         disabled: bool,
     },
     Slider {
         id: usize,
         model: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
         min: i64,
         max: i64,
+        step: i64,
         value: i64,
         status: Status,
+    },
+    Switch {
+        id: usize,
+        model: String,
+        label: String,
+        value: bool,
+    },
+    Select {
+        id: usize,
+        model: String,
+        label: String,
+        options: Vec<Choice>,
+        selected: Option<usize>,
     },
     Progress {
         value: i64,
@@ -429,13 +507,15 @@ fn interpolate(mut input: &str, state: &Scope) -> Result<String, String> {
 impl Widget {
     fn collect_models<'a>(&'a mut self, models: &mut BTreeSet<&'a str>, next_id: &mut usize) {
         match &mut self.kind {
-            Kind::Slider { id, model, .. } => {
+            Kind::Slider { id, model, .. }
+            | Kind::Switch { id, model, .. }
+            | Kind::Select { id, model, .. } => {
                 // Assign by template order once, independent of runtime visibility.
                 *id = *next_id;
                 *next_id += 1;
                 models.insert(model);
             }
-            Kind::Column { children } => {
+            Kind::Column { children } | Kind::Row { children } | Kind::Grid { children, .. } => {
                 for child in children {
                     child.collect_models(models, next_id);
                 }
@@ -527,48 +607,93 @@ impl Widget {
     }
 }
 
+fn optional(text: &Option<String>, scope: &Scope) -> Result<Option<String>, String> {
+    text.as_deref().map(|t| interpolate(t, scope)).transpose()
+}
+
+fn expand_all(
+    children: &[Widget],
+    scope: &Scope,
+    clicks: &mut Clicks,
+) -> Result<Vec<Node>, String> {
+    let mut nodes = Vec::new();
+    let mut keys = BTreeSet::new();
+    for child in children {
+        child.expand(scope, clicks, &mut keys, &mut nodes)?;
+    }
+    Ok(nodes)
+}
+
 impl Kind {
     fn render(&self, scope: &Scope, clicks: &mut Clicks) -> Result<Node, String> {
         Ok(match self {
             Self::Component { id, name, bind, on } => {
                 scope.component(id, name, bind, on, clicks)?
             }
-            Self::Column { children } => {
-                let mut nodes = Vec::new();
-                let mut keys = BTreeSet::new();
-                for child in children {
-                    child.expand(scope, clicks, &mut keys, &mut nodes)?;
+            Self::Column { children } => Node::Column(expand_all(children, scope, clicks)?),
+            Self::Row { children } => Node::Row(expand_all(children, scope, clicks)?),
+            Self::Grid { columns, children } => {
+                if !(1..=6).contains(columns) {
+                    return Err("Expected 1 to 6 grid columns".into());
                 }
-                Node::Column(nodes)
+                Node::Grid {
+                    columns: *columns,
+                    children: expand_all(children, scope, clicks)?,
+                }
             }
             Self::Text { text } => Node::Text(interpolate(text, scope)?),
+            Self::Icon { name } => Node::Icon(interpolate(name, scope)?),
+            Self::Image { src, alt } => widget::image(scope, src, alt)?,
+            Self::Switch { id, model, label } => widget::switch(scope, *id, model, label)?,
+            Self::Select {
+                id,
+                model,
+                label,
+                options,
+            } => widget::select(scope, *id, model, label, options)?,
             Self::Slider {
                 id,
                 model,
+                label,
                 min,
                 max,
+                step,
             } => {
-                let binding = scope
-                    .bindings
-                    .get(model)
-                    .ok_or_else(|| format!("Expected writable integer model '{model}'"))?;
+                let binding = scope.bindings.get(model);
+                if binding.is_none() && !matches!(scope.local_model(model), Ok(Value::Integer(_))) {
+                    return Err(format!("Expected writable integer model '{model}'"));
+                }
                 let value = integer(scope, model)?;
-                if min >= max || !binding.contains(*min) || !binding.contains(*max) {
+                let step = step.unwrap_or(1);
+                if min >= max
+                    || step < 1
+                    || max.checked_sub(*min).is_none_or(|range| range % step != 0)
+                    || binding.is_some_and(|b| !b.contains(*min) || !b.contains(*max))
+                {
                     return Err(format!("Invalid slider range for '{model}'"));
                 }
                 Node::Slider {
                     id: *id,
                     model: model.clone(),
+                    label: optional(label, scope)?,
                     min: *min,
                     max: *max,
+                    step,
                     value,
-                    status: binding.status(scope.screen)?,
+                    status: binding.map_or(Ok(Status::Ready), |b| b.status(scope.screen))?,
                 }
             }
             Self::Progress { bind } => Node::Progress {
                 value: integer(scope, &bind.value)?,
             },
-            Self::Button { id, text, bind, on } => {
+            Self::Button {
+                id,
+                text,
+                icon,
+                confirm,
+                bind,
+                on,
+            } => {
                 if id.trim().is_empty() || id.starts_with('@') {
                     return Err(format!("Invalid button ID '{id}'"));
                 }
@@ -587,6 +712,8 @@ impl Kind {
                 Node::Button {
                     id,
                     text: interpolate(text, scope)?,
+                    icon: optional(icon, scope)?,
+                    confirm: optional(confirm, scope)?,
                     disabled,
                 }
             }

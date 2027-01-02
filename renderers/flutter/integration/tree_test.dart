@@ -1,4 +1,4 @@
-import 'dart:ffi';
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:meshine_runtime/runtime_session.dart';
@@ -36,6 +36,114 @@ void main() {
     await tester.tap(find.text('Increment'));
     await tester.pump();
     expect(find.text('Count: 1'), findsOneWidget);
+  });
+
+  testWidgets('the gallery draws every widget and edits its state', (tester) async {
+    tester.view.physicalSize = const Size(400, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await mount(tester, '../gallery/screens/home');
+    expect(find.text('Hello, world!'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byIcon(Icons.music_note), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Apple')).dy, tester.getTopLeft(find.text('Pear')).dy);
+
+    tester.widget<Slider>(find.byType(Slider)).onChanged!(55);
+    await tester.pump();
+    expect(find.text('Level: 55'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    await tester.tap(find.text('Balanced'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Performance').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Performance'), findsOneWidget);
+
+    await tester.tap(find.text('Add three'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add three to the count?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add one (0 of 5)'), findsOneWidget);
+    await tester.tap(find.text('Add three'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add three').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Add one (3 of 5)'), findsOneWidget);
+    await tester.tap(find.text('Second: 0'));
+    await tester.pump();
+    expect(find.text('First: 0'), findsOneWidget);
+    expect(find.text('Second: 1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  Widget host(Map<String, dynamic> tree) => MaterialApp(
+    home: Scaffold(
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: RuntimeTree(tree: tree, onCommand: (_) {}),
+      ),
+    ),
+  );
+
+  testWidgets('narrow and nested grids still lay out', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Map<String, dynamic> grid(Map<String, dynamic> child) => {
+      'Grid': {
+        'columns': 6,
+        'children': [child],
+      },
+    };
+    await tester.pumpWidget(
+      host({
+        'Column': [
+          grid({
+            'Switch': {'id': 0, 'model': 'on', 'label': 'On', 'value': true},
+          }),
+          grid(grid({'Text': 'A'})),
+        ],
+      }),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('On'), findsOneWidget);
+  });
+
+  testWidgets('images keep their bytes between trees and fall back to their text', (tester) async {
+    Map<String, dynamic> image(String data) => {
+      'Image': {'src': 'data:image/png;base64,$data', 'alt': 'Photo'},
+    };
+    await tester.pumpWidget(host(image('iVBORw==')));
+    final first = tester.widget<Image>(find.byType(Image)).image;
+    await tester.pumpWidget(host(image('iVBORw==')));
+    expect(tester.widget<Image>(find.byType(Image)).image, first);
+    // Dart rejects these padding bits, unlike browsers.
+    await tester.pumpWidget(host(image('iVBORx==')));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Photo'), findsOneWidget);
+  });
+
+  testWidgets('a button that changes while its question is open sends nothing', (tester) async {
+    final commands = <Map<String, dynamic>>[];
+    Widget view({bool disabled = false, String confirm = 'Sure?'}) => MaterialApp(
+      home: RuntimeTree(
+        tree: {
+          'Button': {'id': 'go', 'text': 'Go', 'confirm': confirm, 'disabled': disabled},
+        },
+        onCommand: commands.add,
+      ),
+    );
+    for (final changed in [view(disabled: true), view(confirm: 'Really?')]) {
+      await tester.pumpWidget(view());
+      await tester.tap(find.text('Go'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(changed);
+      await tester.tap(find.text('Go').last);
+      await tester.pumpAndSettle();
+      expect(commands, isEmpty);
+    }
   });
 
   testWidgets('rows retain identity across reorder and use current values', (tester) async {

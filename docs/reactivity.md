@@ -57,6 +57,31 @@ Each successful click applies checked integer addition and renders the
 whole screen. The runtime checks the disabled binding again before
 dispatch so a delayed click cannot increment the counter past its limit.
 
+### Widgets
+
+The [widget gallery](../examples/gallery/screens/home.yaml) shows every
+widget with YAML to copy. A test fails when a new widget is missing from it.
+
+| Widget | Fields |
+| --- | --- |
+| `column`, `row` | `children`. A row wraps when it runs out of space. |
+| `grid` | `columns` from 1 to 6, `children` |
+| `text` | `text` |
+| `icon` | `name` from [the shared icons](../icons/names.txt) |
+| `image` | `src`, `alt`. The source is a PNG, JPEG, GIF or WebP data URL. |
+| `button` | `id`, `text`, `on.click`, optional `icon`, `confirm` and `bind.disabled` |
+| `slider` | `model`, `min`, `max`, optional `label` and `step` |
+| `switch` | `model`, `label` |
+| `select` | `model`, `label`, `options` with a `label` and `value` each |
+| `progress` | `bind.value`, a percentage |
+| `component` | `id`, `name`, `bind`, `on`. See [components](#reusable-components). |
+
+A slider edits a writable service property or local integer state. Switches
+and selects edit local state. The runtime accepts an edit only through a
+visible widget that offers the value. Components cannot contain editable
+widgets. Images are embedded because a URL could send values from the
+screen to another server. An invalid image shows its `alt` text.
+
 ### Conditional widgets and lists
 
 The [shopping list](../examples/runtime/list.yaml) renders a button for

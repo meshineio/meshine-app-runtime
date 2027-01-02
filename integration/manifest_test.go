@@ -45,6 +45,28 @@ uses: {%s: io.meshine.%s/1}
 	}
 }
 
+// An app without services reaches clients with its empty uses map.
+func TestRuntimeGallery(t *testing.T) {
+	callee, caller := setupManager(t)
+	require.NoError(t, userd.NewDeskconn(false, t.TempDir()).Register(callee))
+	files := map[string]string{}
+	for _, name := range []string{"app.yaml", "screens/home.yaml"} {
+		data, err := os.ReadFile(filepath.Join(os.Getenv("EXAMPLES"), "../gallery", name))
+		require.NoError(t, err)
+		files[name] = string(data)
+	}
+	require.NoError(t, registerManifest(caller, files))
+	var gallery struct {
+		Manifest     map[string]any   `json:"manifest"`
+		Capabilities []map[string]any `json:"capabilities"`
+	}
+	decode(t, caller.Call(common.ProcedureManifestGet).Args("gallery").Send(), &gallery.Manifest)
+	require.NoError(t, appCall(caller, common.ProcedureCapabilitiesList, nil, &gallery.Capabilities))
+	data, err := json.Marshal(gallery)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("BUNDLES"), "gallery.json"), data, 0600))
+}
+
 func recordProcessSamples(t *testing.T, caller *xconn.Session) {
 	t.Helper()
 	// Read through the daemon's encrypted API. Do not persist process details.

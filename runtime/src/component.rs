@@ -29,7 +29,7 @@ impl Instances {
     ) -> Result<(), String> {
         let repeated = repeated || widget.repeat.is_some();
         match &widget.kind {
-            Kind::Column { children } => {
+            Kind::Column { children } | Kind::Row { children } | Kind::Grid { children, .. } => {
                 for child in children {
                     self.initialize(child, components, repeated)?;
                 }
