@@ -814,8 +814,10 @@ fn the_samples_load() {
         level("audio-volume", "io.meshine.audio/1", "volume"),
         level("brightness", "io.meshine.display/1", "brightness"),
         {"capability":"audio","service":{"id":"io.meshine.mute/1","properties":{
-            "muted":{"type":"boolean","writable":true}}},
-            "routes":{"muted":"com.deskconn.remotecontrol.mute.property"}},
+            "muted":{"type":"boolean","writable":true}},
+            "methods":{"mute":{},"unmute":{}}},
+            "routes":{"muted":"com.deskconn.remotecontrol.mute.property"},
+            "methods":{"mute":route("mute"),"unmute":route("unmute")}},
         {"capability":"screen","service":{"id":"io.meshine.lock/1","methods":{"lock":{}}},
             "methods":{"lock":route("lock")}},
         {"capability":"media-player","service":{"id":"io.meshine.media/1","properties":{
@@ -844,16 +846,12 @@ fn the_samples_load() {
             "can_previous":false,"id":"a","player":"Player","title":"Song","artist":"Band",
             "album":"","art":""}}),
     );
-    let kinds: Vec<_> = remote["tree"]["Column"]
+    let kinds: Vec<_> = remote["tree"]["Grid"]["children"]
         .as_array()
         .unwrap()
         .iter()
         .map(|node| node.as_object().unwrap().keys().next().unwrap().as_str())
         .collect();
-    assert_eq!(
-        kinds,
-        [
-            "Text", "Text", "Grid", "Slider", "Switch", "Slider", "Button"
-        ]
-    );
+    // The card for the lock status is left out.
+    assert_eq!(kinds, ["Button", "Button", "Card", "Card", "Card"]);
 }

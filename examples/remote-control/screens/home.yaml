@@ -1,70 +1,108 @@
 id: home
 title: Remote Control
 
-# Widgets that use a missing service are left out.
+# Widgets that use a missing service are left out, and so are cards without any.
 body:
-  type: column
+  type: grid
+  columns: 2
+  square: true
   children:
-    - type: image
-      if: media.has_art
-      src: "{{ media.art }}"
-      alt: "{{ media.album }}"
-    - type: text
-      if: media.available
-      text: "{{ media.title }}"
-    - type: text
-      if: media.available
-      text: "{{ media.artist }}"
-    - type: grid
-      if: media.available
-      columns: 3
-      square: true
-      children:
-        - type: button
-          id: previous
-          text: Previous
-          icon: skip_previous
-          bind: { disabled: not media.can_previous }
-          on: { click: media.previous(media.id) }
-        - type: button
-          if: media.playing
-          id: pause
-          text: Pause
-          icon: pause
-          bind: { disabled: not media.can_play_pause }
-          on: { click: media.play_pause(media.id) }
-        - type: button
-          if: not media.playing
-          id: play
-          text: Play
-          icon: play_arrow
-          bind: { disabled: not media.can_play_pause }
-          on: { click: media.play_pause(media.id) }
-        - type: button
-          id: next
-          text: Next
-          icon: skip_next
-          bind: { disabled: not media.can_next }
-          on: { click: media.next(media.id) }
-    - type: slider
-      model: output.volume
-      label: "Volume: {{ output.volume }}%"
-      min: 0
-      max: 100
-    - type: switch
-      model: sound.muted
-      label: Mute
-    - type: slider
-      model: display.brightness
-      label: "Brightness: {{ display.brightness }}%"
-      min: 1
-      max: 100
     - type: button
       id: lock
       text: Lock screen
       icon: lock
       confirm: Lock the screen now?
       on: { click: lock.lock() }
-    - type: text
-      if: status.locked
-      text: The screen is locked.
+    - type: card
+      children:
+        - type: icon
+          if: status.locked
+          name: lock
+        - type: icon
+          if: not status.locked
+          name: lock_open
+        - type: text
+          if: status.locked
+          text: Locked
+        - type: text
+          if: not status.locked
+          text: Unlocked
+
+    - type: button
+      if: not sound.muted
+      id: mute
+      text: Mute
+      icon: volume_up
+      on: { click: sound.mute() }
+    - type: button
+      if: sound.muted
+      id: unmute
+      text: Unmute
+      icon: volume_off
+      on: { click: sound.unmute() }
+
+    - type: card
+      span: 2
+      children:
+        - type: slider
+          model: display.brightness
+          label: "Brightness: {{ display.brightness }}%"
+          min: 1
+          max: 100
+    - type: card
+      span: 2
+      children:
+        - type: slider
+          model: output.volume
+          label: "Volume: {{ output.volume }}%"
+          min: 0
+          max: 100
+
+    - type: card
+      if: media.available
+      span: 2
+      children:
+        - type: grid
+          columns: 4
+          children:
+            - type: image
+              if: media.has_art
+              src: "{{ media.art }}"
+              alt: "{{ media.album }}"
+            - type: column
+              span: 3
+              children:
+                - type: text
+                  text: "{{ media.title }}"
+                - type: text
+                  text: "{{ media.artist }}"
+        - type: grid
+          columns: 3
+          square: true
+          children:
+            - type: button
+              id: previous
+              text: Previous
+              icon: skip_previous
+              bind: { disabled: not media.can_previous }
+              on: { click: media.previous(media.id) }
+            - type: button
+              if: media.playing
+              id: pause
+              text: Pause
+              icon: pause
+              bind: { disabled: not media.can_play_pause }
+              on: { click: media.play_pause(media.id) }
+            - type: button
+              if: not media.playing
+              id: play
+              text: Play
+              icon: play_arrow
+              bind: { disabled: not media.can_play_pause }
+              on: { click: media.play_pause(media.id) }
+            - type: button
+              id: next
+              text: Next
+              icon: skip_next
+              bind: { disabled: not media.can_next }
+              on: { click: media.next(media.id) }
